@@ -1,0 +1,38 @@
+import type { SkySetup } from '../world/sky.ts';
+import { DEG, KT, wrap360 } from './math.ts';
+
+export interface Weather {
+  id: string; name: string; line: string; kt: number; /** d'où vient le vent */ dir: number; gust: number; shift: number; fetch: number; swell: [number, number, number]; sky: SkySetup; hour: number; rain: number; squalls: boolean; hpa: number; temp: number;
+  why: string; advice: string; /** carte isobarique : centres (x, y de 0 à 100, pression) */ systems: { t: 'A' | 'D'; x: number; y: number; p: number; r: number }[];
+}
+export const WEATHERS: Weather[] = [
+  { id: 'thermique', name: 'Brise thermique', line: 'Ouest-sud-ouest, 11 nœuds', kt: 11, dir: 245, gust: 0.18, shift: 0.10, fetch: 14, swell: [0.25, 5, 235], sky: { cover: 0.24, dense: 0.4, cirrus: 0.35, haze: 0.22, base: 1500 }, hour: 16.6, rain: 0, squalls: false, hpa: 1018, temp: 27,
+    why: 'La terre chauffe plus vite que la mer. L’air chaud s’élève au-dessus de la ville et l’air marin, plus frais, vient le remplacer : c’est la brise de mer. Elle naît vers 11 h, culmine à 16 h et meurt au coucher du soleil.', advice: 'Toute la toile dehors. Le vent tourne vers la droite au fil de l’après-midi, en suivant le soleil.', systems: [{ t: 'A', x: 38, y: 48, p: 1022, r: 60 }] },
+  { id: 'mistral', name: 'Mistral', line: 'Nord-ouest, 26 nœuds, rafales', kt: 26, dir: 318, gust: 0.36, shift: 0.09, fetch: 14, swell: [0.5, 5, 300], sky: { cover: 0.10, dense: 0.4, cirrus: 0.12, haze: 0.0, base: 1900 }, hour: 17.3, rain: 0, squalls: false, hpa: 1013, temp: 17,
+    why: 'Un anticyclone sur l’Atlantique, une dépression sur le golfe de Gênes : l’air froid est aspiré entre les deux et s’accélère dans le couloir du Rhône, entre Alpes et Massif central. L’air est sec, la visibilité exceptionnelle.', advice: 'Un ou deux ris avant de partir et le génois à moitié roulé. La mer se creuse en s’éloignant de la côte : reste près de la terre, au vent.', systems: [{ t: 'A', x: 14, y: 52, p: 1032, r: 52 }, { t: 'D', x: 78, y: 62, p: 998, r: 34 }] },
+  { id: 'est', name: 'Vent d’est', line: 'Est-sud-est, 20 nœuds, pluie', kt: 20, dir: 112, gust: 0.24, shift: 0.09, fetch: 40, swell: [1.1, 7, 125], sky: { cover: 0.93, dense: 0.75, cirrus: 0.5, haze: 0.5, base: 700 }, hour: 13, rain: 0.7, squalls: false, hpa: 1002, temp: 15,
+    why: 'Une dépression arrive par l’Espagne. À l’avant, le vent tourne à l’est et pousse un air marin humide contre les reliefs : plafond bas, pluie, et une mer longue qui a eu toute la Méditerranée pour se former.', advice: 'Un ris, ciré fermé. Les calanques, ouvertes au sud, deviennent dangereuses. Le Frioul abrite bien.', systems: [{ t: 'D', x: 34, y: 74, p: 994, r: 44 }, { t: 'A', x: 86, y: 28, p: 1028, r: 50 }] },
+  { id: 'petit', name: 'Petit temps', line: 'Variable sud-ouest, 5 nœuds', kt: 5, dir: 215, gust: 0.5, shift: 0.34, fetch: 4, swell: [0.18, 7, 210], sky: { cover: 0.2, dense: 0.3, cirrus: 0.85, haze: 0.45, base: 1700 }, hour: 8.1, rain: 0, squalls: false, hpa: 1024, temp: 21,
+    why: 'Marais barométrique : la pression est presque la même partout, les isobares sont très espacées, donc presque pas de vent. Il reste des veines de brise, visibles sur l’eau comme des plaques plus sombres.', advice: 'Cherche les risées, garde de la vitesse, bouge doucement la barre. Des voiles creuses, jamais trop bordées.', systems: [{ t: 'A', x: 52, y: 50, p: 1026, r: 95 }] },
+  { id: 'traine', name: 'Ciel de traîne', line: 'Ouest, 15 nœuds, grains', kt: 15, dir: 275, gust: 0.32, shift: 0.16, fetch: 26, swell: [0.8, 6.5, 260], sky: { cover: 0.55, dense: 0.95, cirrus: 0.2, haze: 0.08, base: 900 }, hour: 18.2, rain: 0, squalls: true, hpa: 1009, temp: 16,
+    why: 'Le front froid vient de passer. Derrière lui, l’air froid en altitude fabrique des cumulus qui bourgeonnent : belles éclaircies, puis un grain, avec un coup de vent brutal et une averse de quelques minutes.', advice: 'Surveille le nuage noir au vent. Avant qu’il n’arrive : réduis. Dessous : choque ou abats. Après lui, le vent mollit.', systems: [{ t: 'D', x: 72, y: 22, p: 988, r: 46 }, { t: 'A', x: 14, y: 78, p: 1026, r: 50 }] },
+  { id: 'nuit', name: 'Nuit claire', line: 'Sud-ouest, 9 nœuds', kt: 9, dir: 225, gust: 0.16, shift: 0.09, fetch: 12, swell: [0.3, 6, 220], sky: { cover: 0.16, dense: 0.4, cirrus: 0.2, haze: 0.12, base: 1500 }, hour: 22.6, rain: 0, squalls: false, hpa: 1019, temp: 19,
+    why: 'La nuit, la terre se refroidit et la brise s’inverse près de la côte : un souffle léger descend des collines vers la mer, la brise de terre. Au large, le vent du sud-ouest tient encore.', advice: 'Repère-toi aux feux : chaque phare a sa couleur, son rythme et sa période. Planier : un éclat blanc toutes les 5 secondes.', systems: [{ t: 'A', x: 44, y: 60, p: 1024, r: 70 }] },
+];
+export const weather = (id: string) => WEATHERS.find(w => w.id === id) ?? WEATHERS[0];
+
+const BF = [1, 4, 7, 11, 17, 22, 28, 34, 41, 48, 56, 64]; export const BEAUFORT = ['Calme', 'Très légère brise', 'Légère brise', 'Petite brise', 'Jolie brise', 'Bonne brise', 'Vent frais', 'Grand frais', 'Coup de vent', 'Fort coup de vent', 'Tempête', 'Violente tempête', 'Ouragan'];
+export const beaufort = (kt: number) => { const i = BF.findIndex(v => kt < v); return i < 0 ? 12 : i; };
+const ROSE = ['nord', 'nord-nord-est', 'nord-est', 'est-nord-est', 'est', 'est-sud-est', 'sud-est', 'sud-sud-est', 'sud', 'sud-sud-ouest', 'sud-ouest', 'ouest-sud-ouest', 'ouest', 'ouest-nord-ouest', 'nord-ouest', 'nord-nord-ouest'];
+export const compassName = (deg: number) => ROSE[Math.round(wrap360(deg) / 22.5) % 16];
+export const seaState = (h: number) => h < 0.1 ? 'calme' : h < 0.5 ? 'belle' : h < 1.25 ? 'peu agitée' : h < 2.5 ? 'agitée' : 'forte';
+export const seaOf = (w: Weather) => ({ wind: w.kt * KT, windDir: w.dir * DEG, fetch: w.fetch, swellHeight: w.swell[0], swellPeriod: w.swell[1], swellDir: w.swell[2] * DEG });
+
+/** Le temps qu'il fait réellement à Marseille, si le réseau répond. */
+export async function liveWeather(): Promise<Weather | null> {
+  try {
+    const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=43.27&longitude=5.30&current=temperature_2m,precipitation,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=kn&timezone=Europe%2FParis', { signal: AbortSignal.timeout(6000) }); const c = (await r.json()).current; if (!c || !Number.isFinite(c.wind_speed_10m)) return null;
+    const kt = Math.max(2.5, Math.min(38, c.wind_speed_10m)), g = Math.max(0.12, Math.min(0.45, (c.wind_gusts_10m / Math.max(kt, 3) - 1) * 0.55)), d = new Date(c.time), cover = c.cloud_cover / 100, off = c.wind_direction_10m > 90 && c.wind_direction_10m < 270;
+    return { id: 'reel', name: 'Marseille, maintenant', line: `${compassName(c.wind_direction_10m)[0].toUpperCase()}${compassName(c.wind_direction_10m).slice(1)}, ${Math.round(kt)} nœuds`, kt, dir: c.wind_direction_10m, gust: g, shift: 0.1, fetch: off ? 40 : 13, swell: [off ? kt * 0.035 : 0.3, 6, c.wind_direction_10m], sky: { cover: Math.min(0.95, cover * 0.9 + 0.06), dense: 0.4 + 0.4 * cover, cirrus: 0.4, haze: 0.1 + 0.3 * cover, base: 1100 }, hour: d.getHours() + d.getMinutes() / 60, rain: Math.min(1, c.precipitation * 0.6), squalls: false, hpa: Math.round(c.pressure_msl), temp: Math.round(c.temperature_2m), why: 'Conditions relevées à l’instant par Open-Meteo pour la rade de Marseille.', advice: kt > 22 ? 'Réduis avant de partir.' : kt < 7 ? 'Petit temps : garde de la vitesse et cherche les risées.' : 'Belles conditions pour toute la toile.', systems: [{ t: 'A', x: 30, y: 50, p: Math.round(c.pressure_msl) + 6, r: 60 }] };
+  } catch { return null; }
+}

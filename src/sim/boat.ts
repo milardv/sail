@@ -1,0 +1,228 @@
+import { clamp, DEG, ease, G, lerp, smooth, table, wrap } from './math.ts';
+import type { WaveSample } from './waves.ts';
+
+/** Sloop de croisière de 9,6 m. Repère : x monde = est, z = sud ; cap ψ horaire depuis le nord ; tribord et gîte tribord positifs. */
+export const SPEC = {
+  loa: 9.6, lwl: 8.5, beam: 3.2, draft: 1.9, mass: 3700, main: 27, jib: 29, mastHeight: 12.4,
+  xMain: -0.95, xJib: 2.0, zMain: 5.5, zJib: 4.7, xKeel: 0.3, zKeel: -0.95, xRudder: -3.9,
+};
+const RHO_A = 1.225, RHO_W = 1025, WEIGHT = SPEC.mass * G;
+
+const GZ = [[0, 0], [10, .235], [20, .455], [30, .63], [40, .74], [50, .79], [60, .78], [75, .68], [90, .5], [110, .2], [125, 0], [150, -.25], [180, 0]] as const;
+const CL = [[0, 0], [3, .18], [6, .55], [10, 1.0], [14, 1.32], [18, 1.5], [22, 1.55], [27, 1.42], [35, 1.18], [50, .95], [65, .62], [90, 0], [115, -.6], [150, -.9], [168, -.5], [180, 0]] as const;
+const CD = [[0, .07], [6, .05], [14, .06], [20, .12], [27, .28], [35, .48], [50, .8], [70, 1.1], [90, 1.25], [120, .95], [150, .45], [180, .1]] as const;
+/** Résistance résiduaire rapportée au poids, selon le nombre de Froude. */
+const RR = [[0, 0], [.15, .0002], [.25, .0008], [.3, .0018], [.35, .0044], [.4, .0125], [.45, .035], [.5, .068], [.6, .112], [.8, .16], [1.1, .22]] as const;
+
+export interface Env {
+  /** Vitesse de l'air (vers où il va), m/s à 10 m */
+  wind(x: number, z: number, out: { x: number; z: number }): void;
+  sea(x: number, z: number, out: WaveSample): void;
+  depth(x: number, z: number): number;
+}
+export type BoatEvent = { type: 'gybe' | 'tack' | 'slam' | 'boom' | 'ground' | 'jib'; power: number };
+
+const SIDE_LIM = 88;
+export const mainLimit = (sheet: number) => (2 + (SIDE_LIM - 2) * sheet) * DEG;
+export const jibLimit = (sheet: number) => (10 + 62 * sheet) * DEG;
+export const mainSheetFor = (deg: number) => clamp((deg - 2) / (SIDE_LIM - 2), 0, 1);
+export const jibSheetFor = (deg: number) => clamp((deg - 10) / 62, 0, 1);
+export const REEF_AREA = [1, 0.74, 0.52] as const;
+
+export class Boat {
+  x = 0; z = 0; heading = 0; u = 0; v = 0; r = 0;
+  heel = 0; p = 0; pitch = 0; q = 0; y = 0; w = 0;
+  // commandes
+  /** -1 (vers bâbord) à 1 (vers tribord) : sens dans lequel le bateau doit tourner */
+  helm = 0; mainSheet = 0.15; jibSheet = 0.05; reef = 0; furl = 0; /** génois déroulé 0..1 */
+  jibSide: 1 | -1 = 1; crewJib = true; /** l'équipage règle aussi la grand-voile */ crewMain = false; engine = 0; hoisted = 1; jibOut = 1;
+  anchor: { x: number; z: number } | null = null;
+  // état dérivé, lu par l'affichage
+  boom = 0; boomV = 0; jibAngle = 0; jibPass = 0; rudder = 0;
+  awa = 0; aws = 0; twa = 0; tws = 0; twd = 0; mainAoA = 0; jibAoA = 0; mainLuff = 0; jibLuff = 0; mainLoad = 0; jibLoad = 0;
+  leeway = 0; drive = 0; side = 0; grounded = false; depth = 99; helmLoad = 0; rudderStall = 0; jibBacked = false; waterSpeed = 0; assist: 0 | 1 | -1 = 0; private stuckT = 0;
+  events: BoatEvent[] = [];
+  private tackSign = 0; private slamWait = 0; private jibWait = 0;
+  private air = { x: 0, z: 0 }; private wv: WaveSample = { h: 0, sx: 0, sz: 0, vx: 0, vy: 0, vz: 0 };
+  private prevBow = 0; readonly rnd: () => number;
+  constructor(rnd: () => number = Math.random) { this.rnd = rnd; }
+
+  get sog() { return Math.hypot(this.u, this.v); }
+  /** Route fond, rad */
+  get cog() { const s = Math.sin(this.heading), c = Math.cos(this.heading), vx = this.u * s + this.v * c, vz = -this.u * c + this.v * s; return Math.atan2(vx, -vz); }
+  /** Composante de la vitesse vers le vent */
+  get vmg() { return this.sog * Math.cos(wrap(this.cog - this.twd)); }
+  /** 1 : tribord amures (vent venant de tribord), -1 : bâbord amures */
+  get tack(): 1 | -1 { return this.awa >= 0 ? 1 : -1; }
+
+  passJib() { if (this.jibPass <= 0) { this.jibPass = 1; this.events.push({ type: 'jib', power: 1 }); } }
+
+  /** Force d'une voile dans le repère du bateau. */
+  private static sail(af: number, as: number, chord: number, area: number, out: { x: number; y: number; n: number; a: number }) {
+    const V2 = af * af + as * as, flag = Math.atan2(as, -af), a = wrap(flag - chord), d = Math.abs(a) / DEG, q = 0.5 * RHO_A * V2 * area;
+    const cl = table(CL, d) * Math.sign(a), cd = table(CD, d) + cl * cl / 12.5;
+    const cf = Math.cos(flag), sf = Math.sin(flag);
+    out.x = q * (-cd * cf + cl * sf); out.y = q * (cd * sf + cl * cf);
+    out.n = out.x * Math.sin(chord) + out.y * Math.cos(chord); out.a = a;
+    return out;
+  }
+  private fm = { x: 0, y: 0, n: 0, a: 0 }; private fj = { x: 0, y: 0, n: 0, a: 0 };
+
+  step(dt: number, env: Env) {
+    const s = Math.sin(this.heading), c = Math.cos(this.heading), ch = Math.cos(this.heel), sh = Math.sin(this.heel);
+    // --- eau : cinq points sous la coque
+    const wv = this.wv, L = 3.3, B = 1.15;
+    env.sea(this.x + s * L, this.z - c * L, wv); const hb = wv.h;
+    env.sea(this.x - s * L, this.z + c * L, wv); const hs = wv.h;
+    env.sea(this.x + c * B, this.z + s * B, wv); const hr = wv.h;
+    env.sea(this.x - c * B, this.z - s * B, wv); const hl = wv.h;
+    env.sea(this.x, this.z, wv);
+    const wu = (wv.vx * s - wv.vz * c) * 0.55, wvS = (wv.vx * c + wv.vz * s) * 0.55;
+    const hMean = (hb + hs + hr + hl + 2 * wv.h) / 6, slopeF = (hb - hs) / (2 * L), slopeS = (hr - hl) / (2 * B);
+    const u = this.u - wu, v = this.v - wvS, V = Math.hypot(u, v); this.waterSpeed = V;
+
+    // --- vent apparent
+    env.wind(this.x, this.z, this.air);
+    const A = this.air; this.tws = Math.hypot(A.x, A.z); this.twd = Math.atan2(-A.x, A.z);
+    this.twa = wrap(this.twd - this.heading);
+    const wf = A.x * s - A.z * c, ws = A.x * c + A.z * s;
+    const zm = SPEC.zMain * (1 - 0.13 * this.reef), zj = SPEC.zJib * (1 - 0.25 * this.furl);
+    const af = wf - this.u, as = ws - this.v;
+    this.aws = Math.hypot(af, as); this.awa = Math.atan2(-as, -af);
+
+    // --- grand-voile : la bôme est libre jusqu'à ce que l'écoute la retienne
+    const gm = 0.955, gj = 0.94; // gradient de vent
+    const mAs = (ws * gm - this.v - this.r * SPEC.xMain - this.p * zm) * ch, mAf = wf * gm - this.u;
+    const areaM = SPEC.main * REEF_AREA[this.reef] * this.hoisted;
+    const fm = Boat.sail(mAf, mAs, this.boom, areaM, this.fm);
+    const lim = mainLimit(this.mainSheet), I = 95;
+    const flutter = Math.abs(fm.a) < 7 * DEG ? (this.rnd() - 0.5) * this.aws * this.aws * 2.2 * this.hoisted : 0;
+    // fausse panne : quand le vent passe par la chute, la voile finit par se retourner
+    const byLee = mAf > 0 ? Math.atan2(-Math.sign(this.boom) * mAs, mAf) / DEG : 0, lee = smooth(16, 30, byLee);
+    const tq = fm.n * 1.65 * (1 - lee) - Math.sign(this.boom) * lee * 0.5 * RHO_A * (mAf * mAf + mAs * mAs) * areaM * 1.5 + 60 * G * 1.3 * sh * Math.cos(this.boom) + flutter - this.boomV * (55 + 14 * this.aws * this.hoisted);
+    this.boomV += tq / I * dt; this.boom += this.boomV * dt;
+    if (Math.abs(this.boom) > lim) {
+      const hit = Math.abs(this.boomV), out = Math.sign(this.boom) === Math.sign(this.boomV);
+      if (out && hit > 0.9) this.events.push({ type: hit > 1.7 ? 'gybe' : 'boom', power: hit });
+      // une écoute que l'on borde ramène la bôme sans à-coup
+      this.boom = Math.sign(this.boom) * Math.max(lim, Math.abs(this.boom) - 0.9 * dt);
+      if (out) this.boomV *= -0.12;
+    }
+    this.mainAoA = fm.a; this.mainLoad = Math.abs(fm.n);
+    this.mainLuff = ease(this.mainLuff, areaM > 1 ? clamp(1 - (Math.abs(fm.a) / DEG - 3) / 6, 0, 1) : 0, 6, dt);
+
+    // --- génois
+    const jAs = (ws * gj - this.v - this.r * SPEC.xJib - this.p * zj) * ch, jAf = wf * gj - this.u;
+    const flag = Math.atan2(jAs, -jAf), jl = jibLimit(this.jibSheet), sd = this.jibSide;
+    // manqué à virer : l'équipier tient le génois à contre du côté qui dégage l'étrave
+    const bare = this.furl >= 0.9, stuck = (this.crewJib || bare) && this.jibOut > 0.5 && Math.abs(this.awa) < (this.assist ? 52 : 26) * DEG && this.u < (this.assist ? 1.5 : 1.0) && Math.abs(this.helm) > 0.35;
+    this.stuckT = stuck && (this.assist || Math.abs(this.r) < 0.09) ? this.stuckT + dt : 0;
+    this.assist = this.stuckT > 1.2 ? (Math.sign(this.helm) as 1 | -1) : 0;
+    let chord: number, back = false;
+    if (this.assist) { this.jibPass = 0; this.jibSide = -this.assist as 1 | -1; chord = -this.assist * 40 * DEG; back = true; }
+    else if (this.jibPass > 0) { chord = flag; } else if (sd * flag >= jl) chord = sd * jl; else if (sd * flag >= -0.05 || jl > 42 * DEG) chord = flag; else { chord = sd * jl; back = true; }
+    this.jibBacked = back && !bare;
+    this.jibAngle += clamp(wrap(chord - this.jibAngle), -4 * dt, 4 * dt);
+    const areaJ = Math.max(SPEC.jib * (1 - this.furl) * this.jibOut, this.assist ? 16 : 0); // sans génois, l'équipier pousse la bôme à contre : même effet sur l'étrave
+    const fj = Boat.sail(jAf, jAs, chord, areaJ, this.fj);
+    // la grand-voile masque le génois au vent arrière, sauf voiles en ciseaux
+    const deep = clamp((Math.abs(this.awa) / DEG - 138) / 30, 0, 1), sameSide = Math.sign(chord) === Math.sign(this.boom || 1);
+    let mask = sameSide ? 1 - 0.75 * deep : 1; if (back) mask *= this.assist ? 1.15 : 0.6; fj.x *= mask; fj.y *= mask; fj.n *= mask;
+    this.jibAoA = fj.a; this.jibLoad = Math.abs(fj.n);
+    this.jibLuff = ease(this.jibLuff, areaJ > 1 ? (this.jibPass > 0 ? 1 : clamp(1 - (Math.abs(fj.a) / DEG - 3) / 6, 0, 1)) : 0, 6, dt);
+    if (this.jibPass > 0) { this.jibPass -= dt / 1.7; if (this.jibPass <= 0.45 && this.jibPass + dt / 1.7 > 0.45) this.jibSide = (flag >= 0 ? 1 : -1); }
+    if (this.crewJib && !this.assist && this.jibPass <= 0 && areaJ > 1) {
+      this.jibWait = sd * flag < -9 * DEG ? this.jibWait + dt : 0;
+      if (this.jibWait > 0.25) { this.jibWait = 0; this.passJib(); }
+    }
+
+    if (this.assist) { fm.x *= 0.3; fm.y *= 0.3; } // grand-voile choquée le temps de dégager
+    const windage = 0.5 * RHO_A * this.aws * 5.2;
+    let X = fm.x + fj.x + windage * af * 0.8, Y = (fm.y + fj.y) * ch + windage * as * 1.5;
+    this.drive = fm.x + fj.x; this.side = fm.y + fj.y;
+    let N = SPEC.xMain * fm.y * ch + SPEC.xJib * fj.y * ch - zm * sh * fm.x - zj * sh * fj.x;
+    let K = (fm.y * (zm + 0.2) + fj.y * (zj + 0.2)) + windage * as * 2.2;
+
+    // --- quille, safran, coque
+    const foil = (a: number) => { const d = Math.abs(a), st = 17 * DEG, l = d < st ? 1 : Math.max(0.72, 1 - (d - st) * 1.3); return Math.sign(a) * Math.min(d, st) * l * Math.max(0, Math.cos(a)); };
+    const q0 = 0.5 * RHO_W * V * V, au = Math.abs(u) + 1e-3, dir = u >= 0 ? 1 : -1;
+    const lam = Math.atan2(v, au); this.leeway = V > 0.3 ? lam : 0;
+    const Lk = q0 * 2.05 * 4.3 * foil(lam) * ch * ch;
+    Y -= Lk; N -= Lk * SPEC.xKeel * dir; K -= Lk * SPEC.zKeel;
+    X -= dir * (q0 > 1 ? Lk * Lk / (q0 * Math.PI * 2.9) : 0);
+    for (let i = -2; i <= 2; i++) { const xs = i * 1.7, vs = v + this.r * xs, F = 0.5 * RHO_W * 0.85 * 0.62 * 1.7 * vs * Math.abs(vs) * (i === 0 ? 2.4 : 1); Y -= F; N -= F * xs; }
+    N -= this.r * (900 + 2300 * au);
+
+    this.rudder = ease(this.rudder, clamp(this.helm, -1, 1) * 32 * DEG * (this.assist && u < -0.05 ? -1 : 1), 9, dt); // en culant, la barre s'inverse
+    const vr = v * 0.62 + this.r * SPEC.xRudder, ar = Math.atan2(vr, au) + this.rudder * dir;
+    const vent = 1 - 0.62 * clamp((Math.abs(this.heel) / DEG - 24) / 20, 0, 1); // le safran sort de l'eau à la gîte
+    const Lr = q0 * 0.5 * 4.1 * foil(ar) * vent * ch + (this.engine > 0 ? this.engine * 260 * this.rudder : 0);
+    this.rudderStall = clamp((Math.abs(ar) - 15 * DEG) / (8 * DEG), 0, 1) * clamp(V / 2, 0, 1); this.helmLoad = Lr;
+    Y -= Lr; N -= Lr * SPEC.xRudder; K -= Lr * -0.6;
+    X -= dir * q0 * 0.5 * (0.012 + 1.15 * Math.sin(ar) ** 2 * 0.9);
+
+    const Fn = au / Math.sqrt(G * SPEC.lwl), hd = Math.abs(this.heel) / DEG;
+    const Rt = 0.5 * RHO_W * 21.5 * 0.0040 * u * u + WEIGHT * table(RR, Fn) * (1 + 0.28 * (hd / 30) ** 2);
+    X -= dir * Rt + 14 * u; if (u < 0) X += 420 * u * u; // le tableau arrière freine en marche arrière
+    X -= dir * 14000 * this.q * this.q * clamp(au / 2.8, 0.05, 1.1) + WEIGHT * slopeF * 0.85; Y -= WEIGHT * slopeS * 0.35;
+
+    // --- moteur, mouillage, échouement
+    X += this.engine * 1150 * clamp(1 - u / 4.2 * Math.sign(this.engine || 1), 0, 1.2);
+    if (this.anchor) {
+      const dx = this.anchor.x - this.x, dz = this.anchor.z - this.z, d = Math.hypot(dx, dz), over = d - 20;
+      if (over > 0) { const T = Math.min(over * 900, 9000), Fx = (dx * s - dz * c) / d * T, Fy = (dx * c + dz * s) / d * T; X += Fx; Y += Fy; N += 4.3 * Fy; }
+      X -= u * 160; Y -= v * 160;
+    }
+    this.depth = env.depth(this.x, this.z);
+    const under = this.depth + hMean - SPEC.draft * ch, touch = under < 0;
+    if (touch) {
+      const f = clamp(-under * 3, 0.25, 3) * WEIGHT * 0.35, sp = Math.max(this.sog, 0.25);
+      X -= f * this.u / sp; Y -= f * this.v / sp; N -= this.r * 40000;
+      if (!this.grounded && this.sog > 0.4) this.events.push({ type: 'ground', power: this.sog });
+    }
+    this.grounded = touch;
+
+    // --- intégration
+    const m = SPEC.mass, mu = m * 1.08, mv = m * 1.75, Iz = m * 5.6 * 1.5, Ix = m * 2.6 * 1.45;
+    const du = X / mu + this.v * this.r, dv = Y / mv - this.u * this.r * (mu / mv);
+    this.u += du * dt; this.v += dv * dt; this.r += N / Iz * dt;
+    if (touch && this.sog < 0.12) { this.u *= 0.9; this.v *= 0.9; }
+    this.r = clamp(this.r, -1.3, 1.3);
+    const rel = this.heel + Math.atan(slopeS) * 0.75, d = Math.abs(rel) / DEG;
+    K -= Math.sign(rel) * WEIGHT * table(GZ, d) + this.p * (4200 + 1500 * V) + 5200 * this.p * Math.abs(this.p);
+    this.p += K / Ix * dt; this.heel = clamp(this.heel + this.p * dt, -2.2, 2.2);
+
+    this.heading = wrap(this.heading + this.r * dt);
+    this.x += (this.u * s + this.v * c) * dt; this.z += (-this.u * c + this.v * s) * dt;
+
+    // tangage et pilonnement : oscillateurs excités par l'eau réelle
+    const squat = clamp(Fn - 0.33, 0, 0.3) * 0.09 - this.drive * 2.6e-6, tp = Math.atan(slopeF) + squat;
+    this.q += (9.5 * (tp - this.pitch) - 2.1 * this.q) * dt; this.pitch += this.q * dt;
+    this.w += (13 * (hMean - this.y) - 3.6 * this.w) * dt; this.y += this.w * dt;
+    // l'étrave tape dans la vague
+    const bow = this.y + this.pitch * 4.2 - hb, rate = (bow - this.prevBow) / dt; this.prevBow = bow; this.slamWait -= dt;
+    if (rate < -0.95 && bow < 0.12 && this.slamWait <= 0 && this.u > 1) {
+      const pw = clamp((-rate - 0.8) * 0.55 * this.u / 3, 0, 1.6); this.u *= 1 - 0.05 * pw; this.slamWait = 0.7; if (pw > 0.12) this.events.push({ type: 'slam', power: pw });
+    }
+
+    const sg = this.twa >= 0 ? 1 : -1;
+    if (this.tackSign && sg !== this.tackSign && Math.abs(this.twa) < 1) this.events.push({ type: 'tack', power: 1 });
+    this.tackSign = sg;
+  }
+
+  /** Meilleurs angles de voile pour le vent apparent du moment, en degrés. */
+  ideal(): { main: number; jib: number; luffing: boolean } {
+    const a = Math.abs(this.awa) / DEG;
+    if (a < 24) return { main: 3, jib: 10, luffing: true };
+    // au près, la gîte fait préférer une incidence faible ; au portant, on ouvre jusqu'aux haubans
+    const heelEase = clamp((Math.abs(this.heel) / DEG - 24) * 0.9, 0, 14);
+    const inc = lerp(17, 23, clamp((a - 30) / 60, 0, 1)), port = clamp((a - 115) / 50, 0, 1);
+    return { main: clamp(lerp(a - inc, 86, port) + heelEase, 4, 86), jib: clamp(lerp(a - inc - 0.5, 72, port), 10, 72), luffing: false };
+  }
+  /** Rendement du réglage de 0 à 1, et sens de la correction (+1 : choquer, -1 : border). */
+  trim(which: 'main' | 'jib') {
+    const id = this.ideal(), cur = which === 'main' ? mainLimit(this.mainSheet) / DEG : jibLimit(this.jibSheet) / DEG, err = id[which] - cur;
+    const tol = which === 'main' ? 5 : 5, span = 26;
+    return { score: id.luffing ? 0 : clamp(1 - (Math.abs(err) - tol) / span, 0, 1), fix: Math.abs(err) < tol ? 0 : Math.sign(err), err };
+  }
+}

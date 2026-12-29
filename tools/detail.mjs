@@ -1,0 +1,6 @@
+// Gros plans du bateau, caméra fixe dans son repère : node tools/detail.mjs [vues...]   (raw/shots/d-<vue>.png)
+import { spawnSync } from 'node:child_process';
+const VUES = { cockpit: [0.55, 2.3, 4.6, 0, 1.15, 1.6], descente: [0.05, 1.75, 2.9, 0, 1.0, 0.4], winch: [0.55, 1.75, 2.75, 1.05, 1.32, 1.95], piano: [0.15, 2.15, 1.35, 0.5, 1.55, 0.2], etrave: [1.3, 2.3, -5.6, 0, 1.4, -4.3], avant: [0.9, 2.7, -1.2, 0, 1.4, -4.2], pied: [1.5, 2.4, 0.6, 0, 1.9, -0.7], poupe: [2.6, 2.3, 8.0, 0, 1.1, 4.2], hauban: [2.6, 1.9, 0.6, 1.4, 1.35, -0.5], coque: [5.5, 1.6, -4.2, 1.0, 0.8, -1.6], barreur: [-0.3, 1.9, 1.7, 0.75, 1.35, 3.1], equipier: [0.2, 1.75, 3.0, -0.8, 1.35, 1.75], bome: [1.4, 2.7, 3.0, -0.6, 2.2, 1.4] };
+const noms = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(VUES);
+const js = v => `{const [a,b,c,d,e,f]=${JSON.stringify(VUES[v])},m=game.model.group;game.camera=function(){m.updateMatrixWorld();const C=this.cam,p=C.position;p.set(a,b,c).applyMatrix4(m.matrixWorld);const l=p.clone().set(d,e,f).applyMatrix4(m.matrixWorld);C.up.set(0,1,0);C.fov=46;C.near=.05;C.updateProjectionMatrix();C.lookAt(l)}}0`;
+spawnSync('node', ['tools/shots.mjs', ...noms.map((v, i) => `d-${v}|${i ? '=' : 'dev&go=free:sud:thermique'}|${i ? '' : "document.querySelector('#ui').style.opacity=0;"}${js(v)}|${i ? 700 : 2000}`)], { stdio: 'inherit' });

@@ -1,0 +1,66 @@
+import * as THREE from 'three';
+import type { Mark } from '../sim/world.ts';
+import { clamp, DEG } from '../sim/math.ts';
+import type { Sky } from './sky.ts';
+
+/** Embruns : particules éclairées par le ciel. */
+export class Spray {
+  readonly mesh: THREE.Points; private n = 1400; private p: Float32Array; private v: Float32Array; private a: Float32Array; private life: Float32Array; private i = 0; private mat: THREE.ShaderMaterial;
+  constructor(sky: Sky) {
+    this.p = new Float32Array(this.n * 3).fill(-999); this.v = new Float32Array(this.n * 3); this.a = new Float32Array(this.n * 2); this.life = new Float32Array(this.n); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(this.p, 3)); g.setAttribute('fx', new THREE.BufferAttribute(this.a, 2));
+    this.mat = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, transparent: true, depthWrite: false, uniforms: { uS: { value: sky.sunColor }, uA: { value: sky.ambient }, uH: { value: 800 } }, vertexShader: `in vec2 fx; out float vA; out float vR; uniform float uH; void main(){ vA = fx.x; vR = fract(position.x * 7.0 + position.z * 3.0); vec4 m = viewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * m; gl_PointSize = clamp(fx.y * uH / max(-m.z, 0.3), 1.0, 90.0); }`, fragmentShader: `precision highp float; in float vA; in float vR; out vec4 o; uniform vec3 uS, uA; void main(){ vec2 q = gl_PointCoord - 0.5; float r = length(q); float a = smoothstep(0.5, 0.05, r) * vA; if (a < 0.01) discard; o = vec4(vec3(0.92, 0.96, 1.0) * (uA * 0.95 + uS * 0.85), a); }` });
+    this.mesh = new THREE.Points(g, this.mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = 4;
+  }
+  emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, life: number) { const i = this.i = (this.i + 1) % this.n; this.p.set([x, y, z], i * 3); this.v.set([vx, vy, vz], i * 3); this.life[i] = life; this.a[i * 2] = 0.5; this.a[i * 2 + 1] = size; }
+  update(dt: number, wx: number, wz: number, h: number) { this.mat.uniforms.uH.value = h; for (let i = 0; i < this.n; i++) { if (this.life[i] <= 0) continue; const k = i * 3, L = this.life[i] -= dt, d = Math.exp(-dt * 1.7); this.v[k] = wx * 0.55 + (this.v[k] - wx * 0.55) * d; this.v[k + 2] = wz * 0.55 + (this.v[k + 2] - wz * 0.55) * d; this.v[k + 1] -= 8.2 * dt; this.p[k] += this.v[k] * dt; this.p[k + 1] += this.v[k + 1] * dt; this.p[k + 2] += this.v[k + 2] * dt; this.a[i * 2] = clamp(L * 1.1, 0, 0.55); this.a[i * 2 + 1] *= 1 + dt * 0.9; if (L <= 0 || this.p[k + 1] < -1.2) { this.life[i] = 0; this.p[k + 1] = -999; } } this.mesh.geometry.getAttribute('position').needsUpdate = this.mesh.geometry.getAttribute('fx').needsUpdate = true; }
+}
+
+/** Pluie : traits accrochés à la caméra. */
+export class Rain {
+  readonly mesh: THREE.LineSegments; private m: THREE.ShaderMaterial;
+  constructor() { const N = 2600, p = new Float32Array(N * 6), e = new Float32Array(N * 2); for (let i = 0; i < N; i++) { const x = Math.random(), y = Math.random(), z = Math.random(); p.set([x, y, z, x, y, z], i * 6); e[i * 2 + 1] = 1; } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('e', new THREE.BufferAttribute(e, 1)); this.m = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, transparent: true, depthWrite: false, uniforms: { t: { value: 0 }, w: { value: new THREE.Vector2() }, k: { value: 0 }, c: { value: new THREE.Color() } }, vertexShader: `in float e; uniform float t; uniform vec2 w; out float a; void main(){ vec3 B = vec3(26.0, 16.0, 26.0); vec3 vel = vec3(w.x * 0.6, -9.0, w.y * 0.6); vec3 p = position * B + vel * t; p = mod(p - cameraPosition, B) - B * 0.5 + cameraPosition; p -= vel * e * 0.028; a = 1.0 - e; gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`, fragmentShader: `precision highp float; in float a; out vec4 o; uniform float k; uniform vec3 c; void main(){ o = vec4(c, (0.1 + 0.25 * a) * k); }` }); this.mesh = new THREE.LineSegments(g, this.m); this.mesh.frustumCulled = false; this.mesh.renderOrder = 5; }
+  update(t: number, wx: number, wz: number, k: number, amb: THREE.Color) { this.mesh.visible = k > 0.02; this.m.uniforms.t.value = t % 500; this.m.uniforms.w.value.set(wx, wz); this.m.uniforms.k.value = k; this.m.uniforms.c.value.copy(amb).multiplyScalar(1.6); }
+}
+
+const std = (c: number | string, r = 0.55) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
+const M = { red: std('#c41a14'), green: std('#0c7a3c'), yellow: std('#f4b400'), black: std('#15171a'), white: std('#efece4', 0.7), stone: std('#cfc4ae', 0.9), course: std('#ff7a1a', 0.45), courseY: std('#ffd21f', 0.45), grey: std('#7a7f82', 0.8) };
+const cyl = (r0: number, r1: number, h: number, y: number, m: THREE.Material, s = 20) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, h, s), m); o.position.y = y; o.castShadow = true; return o; }; const cone = (r: number, h: number, y: number, up: boolean, m: THREE.Material) => { const o = new THREE.Mesh(new THREE.ConeGeometry(r, h, 18), m); o.position.y = y; if (!up) o.rotation.x = Math.PI; return o; };
+export type Cardinal = 'north' | 'south' | 'east' | 'west';
+/** Voyants et couleurs du système AISM, région A. */
+export function markMesh(kind: 'port' | 'starboard' | Cardinal | 'danger' | 'special' | 'course' | 'courseY' | 'tower' | 'planier', color?: string | null) {
+  const g = new THREE.Group(); const top = (y: number, up1: boolean, up2: boolean) => g.add(cone(0.34, 0.62, y + 0.85, up1, M.black), cone(0.34, 0.62, y, up2, M.black)); const pile = (cols: THREE.Material[]) => { const h = 3.6 / cols.length; cols.forEach((m, i) => g.add(cyl(0.5 - i * 0.12 / cols.length, 0.5 - (i + 1) * 0.12 / cols.length, h, 0.3 + h * (i + 0.5), m))); g.add(cyl(1.0, 0.95, 0.9, 0.05, cols[0], 26), cyl(0.06, 0.06, 1.0, 4.3, M.black, 8)); };
+  switch (kind) {
+    case 'port': g.add(cyl(0.95, 0.9, 1.3, 0.25, M.red, 26), cyl(0.4, 0.3, 2.6, 2.1, M.red), cyl(0.42, 0.42, 0.7, 3.9, M.red)); break; case 'starboard': g.add(cyl(0.95, 0.9, 1.3, 0.25, M.green, 26), cyl(0.4, 0.3, 2.6, 2.1, M.green), cone(0.46, 0.85, 3.9, true, M.green)); break;
+    case 'north': pile([M.yellow, M.black]); top(4.6, true, true); break; case 'south': pile([M.black, M.yellow]); top(4.6, false, false); break; case 'east': pile([M.black, M.yellow, M.black]); top(4.6, true, false); break; case 'west': pile([M.yellow, M.black, M.yellow]); top(4.6, false, true); break;
+    case 'danger': pile([M.black, M.red, M.black]); for (const y of [4.8, 5.4]) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 12), M.black); s.position.y = y; g.add(s); } break; case 'special': g.add(cyl(0.8, 0.75, 1.1, 0.3, M.yellow), cyl(0.05, 0.05, 1.6, 1.5, M.black, 8)); break;
+    case 'course': case 'courseY': { const m = kind === 'course' ? M.course : M.courseY; g.add(cyl(0.95, 0.95, 2.2, 0.95, m, 28), cyl(0.98, 0.98, 0.16, 1.5, M.white, 28), cyl(0.98, 0.98, 0.16, 0.6, M.white, 28)); break; }
+    case 'tower': { const m = color === 'red' ? M.red : color === 'green' ? M.green : M.white; g.add(cyl(1.1, 0.85, 6.5, 3.2, M.white), cyl(1.15, 1.15, 0.25, 6.5, m), cyl(0.6, 0.6, 1.3, 7.2, m), cone(0.75, 0.6, 8.1, true, m)); break; }
+    case 'planier': g.add(cyl(4.6, 3.2, 52, 26, M.white, 36), cyl(4.4, 4.4, 0.9, 52.3, M.stone, 36), cyl(2.3, 2.3, 4.6, 55, M.black, 24), cone(2.8, 2.4, 58.6, true, M.grey), cyl(8, 8, 6, 2.5, M.stone, 8)); break;
+  }
+  return g;
+}
+interface Lamp { s: THREE.Sprite; period: number; n: number; long: boolean; phase: number; size: number }
+/** Balisage réel de la rade, feux compris. */
+export class Marks {
+  readonly group = new THREE.Group(); private lamps: Lamp[] = []; readonly floats: { g: THREE.Object3D; x: number; z: number }[] = [];
+  constructor(list: Mark[], private depth: (x: number, z: number) => number) {
+    const c = document.createElement('canvas'); c.width = c.height = 64; const q = c.getContext('2d')!, r = q.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, '#fff'); r.addColorStop(0.15, 'rgba(255,255,255,.75)'); r.addColorStop(0.4, 'rgba(255,255,255,.12)'); r.addColorStop(1, 'rgba(255,255,255,0)'); q.fillStyle = r; q.fillRect(0, 0, 64, 64); const tex = new THREE.CanvasTexture(c); const done: Mark[] = [];
+    for (const m of list) {
+      if (done.some(d => Math.hypot(d.x - m.x, d.z - m.z) < 25)) continue; done.push(m); let kind: Parameters<typeof markMesh>[0] = 'tower', h = 7.4; if (m.type === 'landmark') { kind = 'planier'; h = 55; } else if (m.type.includes('cardinal')) { kind = (m.cat as Cardinal) ?? 'north'; h = 5.8; } else if (m.type.includes('lateral')) { kind = m.cat === 'starboard' ? 'starboard' : 'port'; h = 4.6; } else if (m.type.includes('danger')) { kind = 'danger'; h = 6; } else if (m.type.includes('special')) { kind = 'special'; h = 2.5; }
+      const g = markMesh(kind, m.color ?? (m.cat === 'port' ? 'red' : 'green')); g.position.set(m.x, m.y, m.z); this.group.add(g); if (this.depth(m.x, m.z) > 1.5 && kind !== 'planier') this.floats.push({ g, x: m.x, z: m.z });
+      const col = m.color === 'red' ? 0xff2a18 : m.color === 'green' ? 0x18ff70 : 0xfff0cf; const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: new THREE.Color(col).multiplyScalar(kind === 'planier' ? 16 : 6), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, sizeAttenuation: false })); s.position.set(m.x, m.y + h, m.z); const size = kind === 'planier' ? 0.024 : 0.011; this.group.add(s); this.lamps.push({ s, period: parseFloat(m.period ?? '4') || 4, n: m.light?.startsWith('Q') || m.light?.startsWith('VQ') ? 9 : 1, long: !!m.light?.match(/Iso|Oc/), phase: m.x * 0.013, size });
+    }
+  }
+  update(t: number, night: number, sea: (x: number, z: number) => number, cx: number, cz: number) { for (const l of this.lamps) { l.s.visible = night > 0.05; if (!l.s.visible) continue; const p = ((t + l.phase) % l.period) / l.period; const on = l.n > 1 ? Math.sin((t + l.phase) * 6.283) > 0.2 : l.long ? p < 0.5 : p * l.period < 0.7; const k = on ? l.size * (0.5 + 0.5 * night) : 0.0001; l.s.scale.set(k, k, 1); } for (const f of this.floats) if (Math.abs(f.x - cx) < 900 && Math.abs(f.z - cz) < 900) { f.g.position.y = sea(f.x, f.z); f.g.rotation.z = Math.sin(t * 0.9 + f.x) * 0.06; f.g.rotation.x = Math.sin(t * 0.7 + f.z) * 0.06; } }
+}
+
+/** Bouée ou naufragé posé sur l'eau, suivi par le jeu. */
+export class Floater { readonly group = new THREE.Group(); constructor(public x: number, public z: number, mesh: THREE.Object3D) { this.group.add(mesh); this.group.position.set(x, 0, z); } update(t: number, h: number) { this.group.position.set(this.x, h, this.z); this.group.rotation.set(Math.sin(t * 1.1 + this.x) * 0.07, 0, Math.sin(t * 0.8 + this.z) * 0.08); } }
+
+/** Goélands. */
+export class Gulls {
+  readonly mesh: THREE.InstancedMesh; private s: { r: number; h: number; w: number; p: number; f: number }[] = []; private m: THREE.ShaderMaterial; private c = new THREE.Vector3(); private o = new THREE.Object3D();
+  constructor(sky: Sky, n = 9) { const g = new THREE.BufferGeometry(); const P = [0, 0, -.28, .07, 0, .1, -.07, 0, .1, 0, 0.02, .38, .05, .01, -.1, .05, .01, .1, .42, .04, -.02, .42, .04, .11, .85, 0, .16, -.05, .01, -.1, -.05, .01, .1, -.42, .04, -.02, -.42, .04, .11, -.85, 0, .16]; g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex([0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 6, 7, 8, 9, 11, 10, 10, 11, 12, 11, 13, 12]); this.m = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, side: THREE.DoubleSide, uniforms: { t: { value: 0 }, uS: { value: sky.sunColor }, uA: { value: sky.ambient } }, vertexShader: `uniform float t; out float k; void main(){ vec3 p = position; float id = float(gl_InstanceID); float gl = smoothstep(-0.2, 0.5, sin(t * 0.33 + id * 2.0)); float a = sin(t * (6.0 + id * 0.3) + id) * 0.55 * gl + 0.12; float x = abs(p.x); p.y += x * a + max(x - 0.42, 0.0) * -a * 0.9; k = x; gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4(p, 1.0); }`, fragmentShader: `precision highp float; in float k; out vec4 o; uniform vec3 uS, uA; void main(){ vec3 c = mix(vec3(0.85), vec3(0.42), smoothstep(0.1, 0.3, k)); if (k > 0.72) c = vec3(0.05); o = vec4(c * (uA + uS * 0.8), 1.0); }` }); this.mesh = new THREE.InstancedMesh(g, this.m, n); this.mesh.frustumCulled = false; for (let i = 0; i < n; i++) this.s.push({ r: 14 + Math.random() * 45, h: 9 + Math.random() * 22, w: (0.12 + Math.random() * 0.12) * (i % 2 ? 1 : -1), p: Math.random() * 7, f: Math.random() }); }
+  update(t: number, dt: number, x: number, z: number, show: boolean) { this.mesh.visible = show; if (!show) return; if (this.c.distanceTo(V3.set(x, 0, z)) > 400) this.c.set(x + 60, 0, z + 40); this.c.lerp(V3.set(x, 0, z), 1 - Math.exp(-dt * 0.05)); this.m.uniforms.t.value = t; this.s.forEach((s, i) => { const a = s.p + t * s.w; this.o.position.set(this.c.x + Math.cos(a) * s.r + 12 * Math.sin(t * 0.05 + i), s.h + Math.sin(t * 0.4 + i) * 2.5, this.c.z + Math.sin(a) * s.r); this.o.rotation.set(0, -a + (s.w > 0 ? Math.PI : 0), s.w > 0 ? 0.35 : -0.35, 'YXZ'); this.o.updateMatrix(); this.mesh.setMatrixAt(i, this.o.matrix); }); this.mesh.instanceMatrix.needsUpdate = true; }
+}
+const V3 = new THREE.Vector3(); void DEG;
