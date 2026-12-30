@@ -1,3 +1,4 @@
+import { grain, ropeMaps, teakMaps } from './matieres.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Boat } from '../sim/boat.ts';
@@ -19,7 +20,7 @@ let coats: Record<Coat, THREE.Material> | null = null; let flagM: THREE.Material
 function materials() {
   if (coats) return coats; const S = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ vertexColors: true, ...p }), k = getKit(); spray = flagTexture(); flagM = new THREE.MeshStandardMaterial({ map: spray, side: THREE.DoubleSide, roughness: 0.9 });
   const teck = teakTexture(); const filet = S({ roughness: 0.95, side: THREE.DoubleSide, transparent: false });
-  return coats = { mat: S({ roughness: 0.55 }), brillant: S({ roughness: 0.28 }), metal: S({ roughness: 0.3, metalness: 0.85 }), verre: S({ roughness: 0.06, metalness: 0.4 }), teck: S({ map: teck, roughness: 0.78 }), corde: S({ map: (k.ropeA as THREE.MeshStandardMaterial).map, roughness: 0.9 }), filet };
+  return coats = { mat: grain(S({ roughness: 0.52 }), 'peint'), brillant: grain(S({ roughness: 0.27 }), 'bois'), metal: grain(S({ roughness: 0.3, metalness: 0.85 }), 'metal'), verre: S({ roughness: 0.06, metalness: 0.4 }), teck: S({ map: teck, ...teakMaps() }), corde: S({ map: (k.ropeA as THREE.MeshStandardMaterial).map, ...ropeMaps(), roughness: 0.9 }), filet };
 }
 interface Parts { plan: Plan; hull: THREE.BufferGeometry; fixed: (readonly [Coat, THREE.BufferGeometry])[]; lump: THREE.BufferGeometry }
 const built = new Map<ShipId, Parts>();

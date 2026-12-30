@@ -38,7 +38,7 @@ export class Sky {
     const mk = () => new THREE.WebGLRenderTarget(this.W, this.Hh, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.ClampToEdgeWrapping });
     this.rt = [mk(), mk(), mk()]; for (const t of this.rt) t.texture.generateMipmaps = false;
     this.noise3 = cloudNoise();
-    this.read = { uSkyA: { value: this.rt[0].texture }, uSkyB: { value: this.rt[0].texture }, uSkyMix: { value: 0 }, uHaze: { value: 2.5e-5 } };
+    this.read = { uSkyA: { value: this.rt[0].texture }, uSkyB: { value: this.rt[0].texture }, uSkyMix: { value: 0 }, uHaze: { value: 2.5e-5 }, /** lumière sur le relief, côté du monde, vrai pendant le reflet */ uRel: { value: null }, uRelS: { value: 1 }, uMir: { value: 0 } };
     this.mat = pass(/* glsl */`
       out vec4 o; ${SKY_MAP} ${ATMO} ${HASH}
       precision highp sampler3D; uniform sampler3D uN; uniform vec2 uWind; uniform float uCover, uDense, uCirrus, uBase, uNight; uniform vec3 uAmb;
@@ -135,7 +135,7 @@ export class Sky {
     const y0 = Math.floor(i * this.Hh / n), y1 = Math.floor((i + 1) * this.Hh / n); t.scissorTest = true; t.scissor.set(0, y0, this.W, y1 - y0); draw(this.r, this.mat, t); t.scissorTest = false;
   }
   private mips(t: THREE.WebGLRenderTarget) { const gl = this.r.getContext() as WebGL2RenderingContext, p = this.r.properties.get(t.texture) as { __webglTexture: WebGLTexture }; this.r.state.bindTexture(gl.TEXTURE_2D, p.__webglTexture); gl.generateMipmap(gl.TEXTURE_2D); this.r.state.unbindTexture(); }
-  private environment() { const old = this.env; this.env = this.pmrem.fromScene(this.envScene, 0, 0.1, 100, { size: 128 }); this.envScene.updateMatrixWorld(); old?.dispose(); this.envAge = 0; this.onEnv?.(this.env.texture); }
+  private environment() { const old = this.env; this.env = this.pmrem.fromScene(this.envScene, 0, 0.1, 100, { size: this.W > 2048 ? 256 : 128 }); this.envScene.updateMatrixWorld(); old?.dispose(); this.envAge = 0; this.onEnv?.(this.env.texture); }
   onEnv: ((t: THREE.Texture) => void) | null = null;
 
   update(dt: number, wx: number, wz: number) {

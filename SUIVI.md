@@ -52,6 +52,21 @@ En ligne : https://milardv.github.io/sail/, mis à jour à chaque push sur `main
 - `node tools/passes.mjs`, `profil.mjs`, `cpu.mjs`, `hoquets.mjs`, `acoups.mjs` : coût par passe, par objet, processeur, images longues, cadence.
 - `node tools/eau.mjs mistral joue ras`, `embrun.mjs`, `sillage.mjs` : vues de l'eau contre la coque, gerbes, relief du sillage.
 
+## Mini-carte, lieux et direction artistique
+- Mini-carte en navigation (`src/ui/mini.ts`) : fonds, balises, route, but, trace ; hachures rouges là où le bateau touche ; masquée pendant le tuto ; réglage « Mini-carte en navigation ».
+- Navigation libre : le lieu choisi est situé sur sa carte (`src/ui/lieux.ts`, images produites par `tools/cartes.py`).
+- Direction retenue parmi cinq (`raw/da/`, hors dépôt) : cinéma, contemplatif.
+- Chargement : GitHub Pages sert déjà depuis un nœud à Marseille. Gain possible sans perte sur les reliefs : 6,5 à 5,4 Mo et 4,0 à 2,8 Mo.
+
+## Rendu cinéma
+- Lumière : ombres des falaises et part de ciel calculées depuis le relief (`src/world/relief.ts`), qui éclairent côte, ville, arbres, eau et bateau ; ombres du bateau adoucies.
+- Matières : roche et sol en cartes de normales, hauteur et creux calculées au chargement (`roche.ts`) ; teck, voiles et cordages en normales et rugosité, grain de bois, métal, toile et gelcoat dans le shader (`src/boat/matieres.ts`) ; voiles traversées par le soleil (`through`), crêtes translucides.
+- Reflet plan : côte, maisons et arbres en plus du bateau (`mirrorPass`, uniforme `uMir`).
+- Image finale (`post.ts`) : occlusion ambiante et rayons de soleil en demi-définition, brume rasante, flou de mouvement par reprojection (bateau exclu, coupé sur téléphone), étalonnage, grain.
+- Format large 2,39 sur grand écran (`frameBand`, classe `large`, réglage « Format cinéma ») ; instruments effacés après 7 s sans geste en navigation libre et en traversée (classe `calme`).
+- « Contempler » (touche L, menu d'accueil) : sept plans lents (`src/world/plans.ts`), équipage à la manœuvre ; toute commande rend la barre, et la terre devant aussi.
+- Coût : 1 à 1,7 ms de plus par image à format large actif, 0,9 ms en réglage téléphone.
+
 ## Adresses d'essai
 `?dev&go=lesson:virer`, `?dev&go=free:calanques:mistral&h=19`, `?dev&go=race:thermique`, `?dev&go=voyage:planier`, `?dev&go=tuto`, `?dev&go=free:kerdruc:brise&bateau=cotre`
 Bateaux : optimist, laser, hobie, sloop, cotre, class40, imoca, goelette.
@@ -59,7 +74,7 @@ Bateaux : optimist, laser, hobie, sloop, cotre, class40, imoca, goelette.
 ## Limites connues
 - Jamais essayé sur un vrai téléphone ni avec une vraie manette : seulement dans un téléphone émulé.
 - Son vérifié par mesure, pas à l'oreille.
-- Sur une puce Intel Iris Xe, calcul d'une image : 7,2 ms en navigation libre et 9,8 ms en régate en 1440×810, 13,1 ms en régate en 1920×1080. Mesuré dans un Chrome sans fenêtre, dont la cadence affichée (une trentaine d'images/s) ne reflète pas celle d'un vrai écran.
+- Avant le rendu cinéma, sur une puce Intel Iris Xe, calcul d'une image : 7,2 ms en navigation libre et 9,8 ms en régate en 1440×810, 13,1 ms en régate en 1920×1080. Mesuré dans un Chrome sans fenêtre, dont la cadence affichée (une trentaine d'images/s) ne reflète pas celle d'un vrai écran.
 - En 1280×720 : 6,2 à 7,8 ms selon le bateau en navigation libre, 9,8 ms dans la ria, 9,3 ms en régate, 11 ms à cinq goélettes.
 - Régates de goélettes : contacts encore fréquents au départ et à la bouée.
 - Notre-Dame de la Garde n'a pas de modèle propre.

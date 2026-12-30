@@ -7,6 +7,7 @@ import { CARENE } from '../world/carene.ts';
 import { WET_PARS } from '../world/wet.ts';
 import { between, BOOM_L, BOOM_Y, BOW, deckGeometry, DECK_TOP, foilGeometry, hullGeometry, LEN, MAST_Z, Mesher, Rope, sheerHalf, sheerY, sOf, tube } from './shape.ts';
 import { at, cabW, fittings, roof, plain, winch as winchGear, type Fine } from './fittings.ts';
+import { grain, ropeMaps, sailMaps, teakMaps, through } from './matieres.ts';
 import { bowTexture, flagTexture, ropeTexture, sailTexture, sternTexture, teakTexture } from './textures.ts';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -55,8 +56,8 @@ export function getKit(): Kit {
   const M = (a: THREE.BufferGeometry[]) => mergeGeometries(a.map(plain))!;
   const wireM = S({ color: 0x9aa3a8, metalness: 0.9, roughness: 0.35 });
   return kit = {
-    teak: shade(S({ map: teakTexture(), roughness: 0.78 })), gel: shade(S({ color: 0xeee9dd, roughness: 0.32 }), true), steel: S({ color: 0xd5dadc, metalness: 1, roughness: 0.16 }), alu: S({ color: 0xc9ced1, metalness: 0.75, roughness: 0.38 }), dark: S({ color: 0x15181b, roughness: 0.5 }), glass: S({ color: 0x0b1216, roughness: 0.06, metalness: 0.4 }), wood: shade(S({ color: 0x8a4b22, roughness: 0.35 })), wire: wireM,
-    ropeA: S({ color: 0xffffff, map: ropeTexture('#ece7da', '#c8391f'), roughness: 0.9 }), ropeB: S({ map: ropeTexture('#ece7da', '#1f4f86'), roughness: 0.9 }), bottom: S({ color: 0x1d2226, roughness: 0.6 }), flag: S({ map: flagTexture(), side: THREE.DoubleSide, roughness: 0.9 }), crew: S({ vertexColors: true, roughness: 0.62 }), yellow: S({ color: 0xf2b01e, roughness: 0.6 }), ropeC: S({ map: ropeTexture('#ece7da', '#2b7d4c'), roughness: 0.9 }), cloth: S({ color: 0x1c3a4c, roughness: 0.92, side: THREE.DoubleSide }), paint: shade(S({ vertexColors: true, roughness: 0.55 })), glow: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffc27a).multiplyScalar(2.2) }),
+    teak: shade(S({ map: teakTexture(), ...teakMaps() })), gel: grain(shade(S({ color: 0xeee9dd, roughness: 0.30 }), true), 'gel', 'step(0.375, abs(vG.x)) * step(abs(vG.x), 0.80) * step(-1.3, vG.z) * step(vG.z, 0.92) * step(1.3, vG.y)'), steel: grain(S({ color: 0xd5dadc, metalness: 1, roughness: 0.17 }), 'metal'), alu: grain(S({ color: 0xc9ced1, metalness: 0.75, roughness: 0.38 }), 'metal'), dark: S({ color: 0x15181b, roughness: 0.5 }), glass: S({ color: 0x0b1216, roughness: 0.06, metalness: 0.4 }), wood: grain(shade(S({ color: 0x8a4b22, roughness: 0.30 })), 'bois'), wire: wireM,
+    ropeA: S({ color: 0xffffff, map: ropeTexture('#ece7da', '#c8391f'), ...ropeMaps(), roughness: 0.9 }), ropeB: S({ map: ropeTexture('#ece7da', '#1f4f86'), ...ropeMaps(), roughness: 0.9 }), bottom: S({ color: 0x1d2226, roughness: 0.6 }), flag: S({ map: flagTexture(), side: THREE.DoubleSide, roughness: 0.9 }), crew: grain(S({ vertexColors: true, roughness: 0.66 }), 'tissu'), yellow: S({ color: 0xf2b01e, roughness: 0.6 }), ropeC: S({ map: ropeTexture('#ece7da', '#2b7d4c'), ...ropeMaps(), roughness: 0.9 }), cloth: grain(S({ color: 0x1c3a4c, roughness: 0.88, side: THREE.DoubleSide }), 'tissu'), paint: grain(shade(S({ vertexColors: true, roughness: 0.52 })), 'peint'), glow: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffc27a).multiplyScalar(2.2) }),
     geo: { hull: hullGeometry({ top: [], stripe: [], bottom: [] }), teak: deck.teak, gel: M(gel), steel: M(steel), alu: M(alu), dark: M(dark), glass: M(glass), wire: M(wire), wood: M(wood), yellow: M(yellow), lid: M(lid), keel: foilGeometry([-0.75, 1.75, 0.13], [-0.25, 1.15, 0.12], -0.42, -1.72), bulb: at(new THREE.CapsuleGeometry(0.19, 1.3, 8, 16), 0, -1.78, 0.35, Math.PI / 2), rudder: foilGeometry([-0.12, 0.52, 0.13], [-0.08, 0.36, 0.12], -0.22, -1.5) },
   };
 }
@@ -169,8 +170,8 @@ export class BoatModel {
     if (!player) { const keep = (o?: THREE.Object3D) => { if (o) o.traverse(q => { if ((q as THREE.Mesh).isMesh) this.small.push(q); }); }; keep(this.rib.mesh); keep(this.windex); keep(this.tiller); keep(this.card); keep(lub); Object.values(this.ropes).forEach(R => keep(R.mesh)); for (const s of [this.skipper, this.mate]) s.tips.forEach(keep); }
   }
   private sailMat(kind: 'main' | 'jib', liv: Livery) {
-    const m = new THREE.MeshStandardMaterial({ map: sailTexture(kind, liv.accent), side: THREE.DoubleSide, roughness: 0.78, envMapIntensity: 1.35 });
-    m.onBeforeCompile = s => { if (kind === 'main') s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', 'vec2 nu = vMapUv; if (!gl_FrontFacing && nu.y > 0.436 && nu.y < 0.5 && nu.x > 0.15 && nu.x < 0.709) nu.x = 0.8594 - nu.x; diffuseColor *= textureGrad(map, nu, dFdx(vMapUv), dFdy(vMapUv));'); /* le numéro se lit des deux côtés */ s.fragmentShader = s.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n#if NUM_DIR_LIGHTS > 0\n reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.93, 0.80) * directionalLights[0].color * (0.17 * max(dot(-normal, directionalLights[0].direction), 0.0) + 0.012);\n#endif'); }; return m;
+    const m = new THREE.MeshStandardMaterial({ map: sailTexture(kind, liv.accent), ...sailMaps(kind), side: THREE.DoubleSide, roughness: 0.72, envMapIntensity: 1.25 });
+    m.onBeforeCompile = s => { if (kind === 'main') s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', 'vec2 nu = vMapUv; if (!gl_FrontFacing && nu.y > 0.436 && nu.y < 0.5 && nu.x > 0.15 && nu.x < 0.709) nu.x = 0.8594 - nu.x; diffuseColor *= textureGrad(map, nu, dFdx(vMapUv), dFdy(vMapUv));'); /* le numéro se lit des deux côtés */ s.fragmentShader = s.fragmentShader.replace('#include <lights_fragment_end>', through(0.30)); }; return m;
   }
   private tiny: THREE.Object3D[] = []; private tinyOn = true;
   /** Ombres de la petite accastillage : utiles de près seulement. */

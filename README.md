@@ -21,6 +21,14 @@ npm run telephone
 
 Ouvrir sur le téléphone l'adresse « Network » affichée. Le jeu se joue debout ou couché.
 
+## Coach de navigation
+
+Le coach accompagne les conseils en mer, les leçons et le tuto. Le haut-parleur relit la consigne. Réglages permet de choisir Marin, Navigateur ou Coupée. Les répliques de Marin sont générées à l’avance avec [Piper](https://github.com/OHF-Voice/piper1-gpl) et [Tom, fr_FR](https://huggingface.co/rhasspy/piper-voices/blob/main/fr/fr_FR/tom/medium/MODEL_CARD). La synthèse française du navigateur prend le relais pour les messages dynamiques ou en cas de fichier absent.
+
+Pour régénérer les voix, placer le modèle Tom et son fichier de configuration dans `raw/voix/`, puis exécuter `python tools/voix.py` avec piper-tts 1.9, Node 24 et FFmpeg. Le modèle reste hors du jeu. Seul le fichier audio de la consigne courante est chargé.
+
+Pour la voix du navigateur sous Linux, si Chrome indique « Voix indisponible », avec le serveur local lancé, exécuter `npm run voix` dans un second terminal. La commande ouvre Chrome avec Speech Dispatcher et un profil de jeu séparé. Il faut une voix française installée.
+
 ## Commandes
 
 | Action | Clavier | Téléphone |
@@ -32,6 +40,7 @@ Ouvrir sur le téléphone l'adresse « Network » affichée. Le jeu se joue debo
 | Rouler, dérouler le génois | F, G | « Manœuvres » |
 | Envoyer, affaler le spi (Class40, IMOCA) | Y | « Manœuvres » |
 | Vue, carte, pause | V, M, Échap | boutons en haut à droite |
+| Contempler | L | Manœuvres, Contempler |
 | Regarder autour | souris | glisser un doigt sur le ciel |
 
 Une manette standard est aussi prise en charge. La liste complète est dans Réglages.

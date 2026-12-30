@@ -97,21 +97,22 @@ export class Ocean {
           #if NUM_DIR_LIGHT_SHADOWS > 0
             if (dist < 90.0) sh = getShadowMask();
           #endif
-          // le bateau se reflète autour de lui
-          if (uReflectOn > 0.5 && dist < 120.0) { vec2 suv = gl_FragCoord.xy / uRes + vec2(n.x * viewMatrix[0][0] + n.z * viewMatrix[2][0], -abs(n.x * viewMatrix[0][2] + n.z * viewMatrix[2][2])) * vec2(0.16, 0.22); suv.y = 1.0 - suv.y; vec4 b = textureLod(uReflect, suv, clamp(0.6 + rough * 9.0, 0.0, 3.0)); refl = mix(refl, b.rgb / max(b.a, 0.001), clamp(b.a, 0.0, 1.0)); }
+          vec2 rl = relief(vP); sh *= rl.x; // l'ombre des falaises court sur l'eau
+          // reflet plan : bateau, falaises, arbres et maisons, étirés par le clapot
+          if (uReflectOn > 0.5) { vec2 suv = gl_FragCoord.xy / uRes + vec2(n.x * viewMatrix[0][0] + n.z * viewMatrix[2][0], -abs(n.x * viewMatrix[0][2] + n.z * viewMatrix[2][2])) * vec2(0.16, 0.22); suv.y = 1.0 - suv.y; vec4 b = textureLod(uReflect, suv, clamp(0.6 + rough * 9.0, 0.0, mix(3.0, 4.2, smoothstep(60.0, 400.0, dist)))); refl = mix(refl, b.rgb / max(b.a, 0.001), clamp(b.a, 0.0, 1.0)); }
           vec3 L = uSunDir; vec3 Hh = normalize(L + V); float hn = max(dot(Hh, n), 0.001), t2 = (1.0 - hn * hn) / (hn * hn); float Ds = exp(-t2 / sig2) / (3.14159 * sig2 * hn * hn * hn * hn);
           float Fh = 0.02 + 0.98 * pow(1.0 - max(dot(Hh, V), 0.0), 5.0); vec3 spec = uSunCol * 7.0 * Ds * Fh / (4.0 * max(nv, 0.08)) * step(0.0, L.y) * sh; spec = min(spec, vec3(60.0)) * sk.a;
           if (uNight > 0.05) { vec3 Hm = normalize(uMoon + V); float hm = max(dot(Hm, n), 0.001), tm = (1.0 - hm * hm) / (hm * hm); spec += vec3(0.5, 0.62, 0.9) * 0.10 * uNight * min(exp(-tm / sig2) / (3.14159 * sig2 * hm * hm * hm * hm) * 0.03 / max(nv, 0.08), 40.0); }
           // couleur propre : bleu profond au large, turquoise sur les petits fonds, crêtes translucides
           float dep = texture(uDepth, vP / uWorld + 0.5).r * 60.0; if (max(abs(vP.x), abs(vP.y)) > uWorld * 0.498) dep = 60.0; dep = max(dep + vH * 0.5, 0.0);
-          vec3 lum = uAmb * 1.15 + uSunCol * max(L.y, 0.0) * 2.1 * mix(0.55, 1.0, sh);
+          vec3 lum = uAmb * 1.15 * mix(0.55, 1.0, rl.y) + uSunCol * max(L.y, 0.0) * 2.1 * mix(0.55, 1.0, sh);
           float ria = clamp((vP.y - uRia.x) / (uRia.y - uRia.x), 0.0, 1.0); vec3 K = mix(uK, vec3(0.62, 0.36, 0.52), ria); float path = dep * (1.0 + 0.7 / max(V.y + 0.35, 0.35));
           vec3 bed = vec3(0.1, 0.12, 0.08); float caus = 1.0;
           if (dep < 24.0) { float posi = smoothstep(0.42, 0.60, fbm(vP / 46.0) + 0.12 * smoothstep(3.0, 9.0, dep)); bed = mix(mix(uBed, vec3(0.21, 0.19, 0.13), ria), vec3(0.055, 0.085, 0.050), posi * smoothstep(1.2, 3.0, dep) * (1.0 - ria)); }
           if (dep < 9.0 && dist < 220.0) { float cb = min(texture(uFoamT, vP * 0.07 + n.xz * 0.24 + uTime * 0.011).a, texture(uFoamT, vP * 0.083 - n.zx * 0.2 - uTime * 0.013).a); caus = 1.0 + 0.55 * smoothstep(9.0, 0.6, dep) * smoothstep(220.0, 90.0, dist) * (cb * 3.4 - 0.45); }
-          vec3 deep = mix(uDeep, vec3(0.020, 0.036, 0.022), ria); vec3 body = deep * (1.0 - exp(-K * path)) + bed * caus * exp(-K * path) * 0.42; body += mix(vec3(0.0, 0.021, 0.022), vec3(0.006, 0.014, 0.008), ria) * exp(-dep * 0.05);
-          float crest = clamp(vH * 0.55 + 0.25, 0.0, 1.6) * vAmp; float back = pow(max(dot(V, -normalize(L + n * 0.35)), 0.0), 3.0);
-          vec3 sss = vec3(0.012, 0.115, 0.095) * uSunCol * crest * (back * 2.6 + 0.16 * pow(max(1.0 - nv, 0.0), 2.0)) * sh; body = body * lum * occ + sss * 1.7 + vec3(0.03, 0.115, 0.112) * turb * (0.45 + 0.9 * texture(uFoamT, vP / 9.0).b) * lum * 0.62;
+          vec3 deep = mix(uDeep * mix(vec3(1.2), vec3(2.0, 2.4, 3.9), nv * nv), vec3(0.020, 0.036, 0.022), ria); vec3 body = deep * (1.0 - exp(-K * path)) + bed * caus * exp(-K * path) * 0.42; body += mix(vec3(0.0, 0.021, 0.022), vec3(0.006, 0.014, 0.008), ria) * exp(-dep * 0.05);
+          float crest = clamp(vH * 0.55 + 0.25, 0.0, 1.6) * vAmp; float back = pow(max(dot(V, -normalize(L + n * 0.35)), 0.0), 2.4);
+          vec3 sss = vec3(0.012, 0.115, 0.095) * uSunCol * crest * (back * 2.6 + 0.16 * pow(max(1.0 - nv, 0.0), 2.0)) * sh; body = body * lum * occ + sss * mix(2.6, 1.5, ria) + vec3(0.03, 0.115, 0.112) * turb * (0.45 + 0.9 * texture(uFoamT, vP / 9.0).b) * lum * 0.62;
           ${UNDER}
           // écume : moutons, sillage, ressac
           float cap = (s0.z * 0.75 + s1.z) * smoothstep(0.38, 0.72, w) * vAmp; float shore = dep > 2.6 ? 0.0 : smoothstep(1.5, 0.05, dep - 0.25 * sin(uTime * 0.7 + fbm(vP / 14.0) * 9.0)) * (0.35 + 0.75 * vAmp);

@@ -20,8 +20,8 @@ export class Woods {
           float big = fbm(q * 0.55 + vI * 9.0), leaf = fbm(q * 2.6 + vI * 31.0), rim = abs(dot(n, V)); if (rim < 0.42 * (1.0 - smoothstep(0.30, 0.62, leaf * 0.7 + big * 0.35)) + 0.05) discard;
           float gx = fbm(q * 1.5 + 7.0) - 0.47, gy = fbm(q * 1.5 + 23.0) - 0.47; n = normalize(n + (0.5 + 0.7 * near) * vec3(gx, 0.25 * leaf, gy) * 1.7);
           vec3 b = mix(vec3(0.028, 0.050, 0.014), vec3(0.135, 0.180, 0.045), smoothstep(0.22, 0.78, leaf * 0.65 + big * 0.42)); b = mix(b, b * vec3(1.25, 1.02, 0.7), step(0.72, vI) * 0.8); b *= 0.82 + 0.45 * fract(vI * 7.0);
-          float occ = mix(0.34, 1.0, smoothstep(-0.9, 0.55, vL.y)) * (0.62 + 0.5 * smoothstep(0.25, 0.6, big)); float nl = max(dot(n, uSunDir) * 0.85 + 0.15, 0.0), thru = pow(max(dot(-V, uSunDir), 0.0), 3.0) * 0.5;
-          vec3 c = b * (uAmb * (0.6 + 0.4 * n.y) * 1.2 * occ + uSunCol * nl * 1.5 * occ + uSunCol * vec3(0.9, 1.1, 0.35) * thru * occ); o = vec4(aerial(c, vW, cameraPosition), 1.0); }` });
+          float occ = mix(0.34, 1.0, smoothstep(-0.9, 0.55, vL.y)) * (0.62 + 0.5 * smoothstep(0.25, 0.6, big)); if (uMir > 0.5 && vW.y < 0.0) discard; vec2 rl = relief(vW.xz); occ *= mix(0.6, 1.0, rl.y); float nl = max(dot(n, uSunDir) * 0.85 + 0.15, 0.0) * rl.x, thru = pow(max(dot(-V, uSunDir), 0.0), 3.0) * 0.5;
+          vec3 c = b * (uAmb * (0.6 + 0.4 * n.y) * 1.2 * occ + uSunCol * nl * 1.5 * occ + uSunCol * vec3(0.9, 1.1, 0.35) * thru * rl.x * occ); o = vec4(aerial(c, vW, cameraPosition), 1.0); }` });
     this.meshes = [new THREE.InstancedMesh(crown(light ? 1 : 2), this.mat, light ? 260 : 520), new THREE.InstancedMesh(crown(1), this.mat, light ? 900 : 2200)]; for (const m of this.meshes) { m.count = 0; m.frustumCulled = false; m.renderOrder = 1; this.group.add(m); } this.group.visible = !!t.trees;
   }
   /** Arbres d'une case : x, z, pied, hauteur, rayon. */

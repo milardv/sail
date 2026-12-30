@@ -2,7 +2,7 @@ import type { Boat } from './sim/boat.ts';
 import { clamp, DEG, ease } from './sim/math.ts';
 
 type Loop = { g: GainNode; f: BiquadFilterNode; p: StereoPannerNode };
-/** Tout le son est synthétisé : il suit en continu le vent apparent, la vitesse, la gîte et l'état des voiles. */
+/** Le son de la mer est synthétisé : il suit en continu le vent apparent, la vitesse, la gîte et l'état des voiles. */
 export class Audio {
   ctx: AudioContext | null = null; private out!: GainNode; private amb!: GainNode; private loops: Record<string, Loop> = {}; private noise!: AudioBuffer; private brown!: AudioBuffer; private verb!: ConvolverNode; private flap = 0; private slap = 0; private creak = 3; private gull = 6; private halyard = 1; volume = 0.8; private music: { stop(): void } | null = null;
   start() {
@@ -11,6 +11,34 @@ export class Audio {
     this.verb = c.createConvolver(); const ir = c.createBuffer(2, c.sampleRate * 2.6, c.sampleRate); for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3.2); } this.verb.buffer = ir; const vg = c.createGain(); vg.gain.value = 0.5; this.verb.connect(vg).connect(this.out);
     const loop = (id: string, buf: AudioBuffer, type: BiquadFilterType, f: number, q: number, rate = 1) => { const s = c.createBufferSource(); s.buffer = buf; s.loop = true; s.playbackRate.value = rate; const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = c.createGain(); g.gain.value = 0; const p = c.createStereoPanner(); s.connect(fl).connect(g).connect(p).connect(this.amb); s.start(0, Math.random() * 3); this.loops[id] = { g, f: fl, p }; };
     loop('wind', this.brown, 'bandpass', 300, 0.6); loop('rig', this.noise, 'bandpass', 900, 9); loop('rig2', this.noise, 'bandpass', 1370, 14, 0.9); loop('sea', this.brown, 'lowpass', 480, 0.3, 0.8); loop('wash', this.noise, 'bandpass', 700, 0.5); loop('hiss', this.noise, 'highpass', 3200, 0.3); loop('gurgle', this.brown, 'bandpass', 210, 2.2, 1.7); loop('rain', this.noise, 'highpass', 4200, 0.4, 0.7); loop('motor', this.brown, 'lowpass', 160, 3, 2);
+  }
+  speaking = false;
+  /** Le lecteur passe par le volume général. Un changement de cap peut annuler le chargement. */
+  playVoice(name: string, start: () => void, end: () => void, failed: () => void) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const source = ctx.createBufferSource();
+    source.connect(this.out);
+    source.onended = () => { source.disconnect(); if (!signal.aborted) end(); };
+    void fetch('./voix/' + name + '.mp3', { signal })
+      .then(response => {
+        if (!response.ok) throw new Error('Audio indisponible');
+        return response.arrayBuffer();
+      })
+      .then(data => ctx.decodeAudioData(data))
+      .then(buffer => {
+        if (signal.aborted) return;
+        source.buffer = buffer;
+        source.start();
+        start();
+      }).catch(() => { source.disconnect(); if (!signal.aborted) failed(); });
+    return () => {
+      controller.abort();
+      if (source.buffer) source.stop();
+      source.disconnect();
+    };
   }
   setVolume(v: number) { this.volume = v; if (this.ctx) this.out.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05); }
   private lv(id: string, g: number, f?: number, pan?: number) { const l = this.loops[id], t = this.ctx!.currentTime; l.g.gain.setTargetAtTime(g, t, 0.09); if (f) l.f.frequency.setTargetAtTime(f, t, 0.1); if (pan !== undefined) l.p.pan.setTargetAtTime(pan, t, 0.15); }
@@ -38,7 +66,7 @@ export class Audio {
     this.music = { stop: () => { live = false; clearTimeout(timer); bus.gain.cancelScheduledValues(c.currentTime); bus.gain.setTargetAtTime(0, c.currentTime, 0.8); setTimeout(() => bus.disconnect(), 5000); } };
   }
   update(dt: number, b: Boat | null, o: { sea: number; rain: number; cockpit: number; active: boolean; coast: number; night: number }) {
-    if (!this.ctx) return; const t = this.ctx.currentTime; this.amb.gain.setTargetAtTime(o.active ? 1 : 0.35, t, 0.5); if (!b) return; const v = Math.max(0, b.waterSpeed), a = b.aws, h = Math.abs(b.heel) / DEG, w = clamp(a / 18, 0, 1.4), side = -Math.sin(b.awa) * -0.6;
+    if (!this.ctx) return; const t = this.ctx.currentTime; this.amb.gain.setTargetAtTime(this.speaking ? 0.28 : o.active ? 1 : 0.35, t, this.speaking ? 0.07 : 0.5); if (!b) return; const v = Math.max(0, b.waterSpeed), a = b.aws, h = Math.abs(b.heel) / DEG, w = clamp(a / 18, 0, 1.4), side = -Math.sin(b.awa) * -0.6;
     this.lv('wind', 0.045 + 0.95 * w * w, 190 + 420 * w + 60 * Math.sin(t * 0.7), side * 0.5); this.lv('rig', 0.13 * clamp((a - 7) / 11, 0, 1) ** 1.6, 620 + a * 34, 0.2); this.lv('rig2', 0.10 * clamp((a - 10) / 11, 0, 1) ** 1.7, 980 + a * 47, -0.3); this.lv('sea', 0.10 + 0.32 * clamp(o.sea / 1.6, 0, 1), 380 + o.sea * 140); const k = clamp(v / 4, 0, 1.3); const bw = b.bowWash; this.lv('wash', 0.17 * k ** 1.7 + 0.13 * bw * bw, 420 + 520 * k, Math.sign(b.heel) * 0.35 * clamp(h / 20, 0, 1)); this.lv('hiss', 0.04 * k ** 2.2 + 0.035 * clamp(bw - 0.45, 0, 1) ** 1.5 + 0.09 * clamp((h - 22) / 14, 0, 1) * k, 2800); this.lv('gurgle', 0.30 * clamp(v / 2, 0, 1) * (1 - 0.6 * clamp(v / 4, 0, 1)), 190 + 50 * Math.sin(t * 2.3)); this.lv('rain', o.rain * 0.11); this.lv('motor', Math.abs(b.engine) * 0.8, 90 + 90 * Math.abs(b.engine));
     // voile qui faseye : claquements irréguliers
     const luff = Math.max(b.mainLuff * b.hoisted, b.jibLuff * (1 - b.furl)), p = luff * clamp(a / 7, 0, 1.6); this.flap -= dt; if (p > 0.12 && this.flap <= 0) { this.flap = 0.05 + Math.random() * 0.13 / clamp(a / 8, 0.5, 2); this.burst({ f0: 380 + Math.random() * 500, f1: 160, d: 0.07 + Math.random() * 0.05, g: 0.38 * p * (0.4 + Math.random()), pan: Math.random() * 0.8 - 0.4, q: 0.8 }); if (Math.random() < 0.5) this.burst({ f0: 2400, f1: 1200, d: 0.03, g: 0.09 * p }); }

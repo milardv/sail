@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { rng } from '../sim/math.ts';
 import { inflate, type Terrain } from '../sim/world.ts';
 import { AERIAL, HASH, SKY_READ } from './glsl.ts';
+import { rockTexture } from './roche.ts';
 import type { Sky } from './sky.ts';
 import type { ZoneId } from '../zones.ts';
 
@@ -11,7 +12,8 @@ interface Chunk { i: number; j: number; cx: number; cz: number; land: boolean; l
 /** Relief réel découpé en dalles, photo aérienne IGN et roche calcaire procédurale de près. */
 export class Coast {
   readonly group = new THREE.Group(); private chunks: Chunk[] = []; private base!: THREE.Texture; private mats: THREE.ShaderMaterial[] = []; private tiles = new Map<string, { tex: THREE.Texture | null; used: number }>();
-  constructor(private t: Terrain, private sky: Sky, private url: (p: string) => string, private aniso: number, private rock: [number, number, number][]) {
+  constructor(private t: Terrain, private sky: Sky, private url: (p: string) => string, private aniso: number, private rock: [number, number, number][], r: THREE.WebGLRenderer) {
+    this.roc = [rockTexture(r, 'falaise'), rockTexture(r, 'sol')];
     const S = t.info.size / CH, m = (t.info.n - 1) / CH;
     for (let j = 0; j < CH; j++) for (let i = 0; i < CH; i++) {
       let land = false; for (let b = 0; b <= m && !land; b += 2) for (let a = 0; a <= m; a += 2) if (t.h[(j * m + b) * t.info.n + i * m + a] > 0) { land = true; break; }
@@ -19,8 +21,8 @@ export class Coast {
     }
   }
   /** Rend la mémoire graphique au changement de zone. */
-  dispose() { for (const c of this.chunks) for (const g of c.cache.values()) g.dispose(); for (const v of this.tiles.values()) v.tex?.dispose(); this.tiles.clear(); this.gone = true; this.base.dispose(); for (const m of this.mats) m.dispose(); }
-  private gone = false; /** pas du relief rapporté à celui de Marseille */ private get fine() { return 22528 / this.t.info.size * 0.8; }
+  dispose() { for (const c of this.chunks) for (const g of c.cache.values()) g.dispose(); for (const v of this.tiles.values()) v.tex?.dispose(); this.tiles.clear(); this.gone = true; for (const t of this.roc) t.dispose(); this.base.dispose(); for (const m of this.mats) m.dispose(); }
+  private roc: THREE.WebGLRenderTarget[]; private gone = false; /** pas du relief rapporté à celui de Marseille */ private get fine() { return 22528 / this.t.info.size * 0.8; }
   private async texture(path: string) {
     const q = await fetch(this.url(path)); if (!q.ok) throw new Error(path); const x = new THREE.Texture(await createImageBitmap(await q.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }) as unknown as HTMLImageElement);
     x.colorSpace = THREE.SRGBColorSpace; x.anisotropy = this.aniso; x.flipY = false; x.needsUpdate = true; return x;
@@ -28,23 +30,28 @@ export class Coast {
   async load() {
     this.base = await this.texture('ortho/base.webp');
     for (let k = 0; k < 64; k++) this.mats.push(new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3, uniforms: { ...this.sky.read, uBase: { value: this.base }, uTile: { value: this.base }, uHas: { value: 0 }, uTileBox: { value: new THREE.Vector4(k % 8, k >> 3, 0, 0) }, uWorld: { value: this.t.info.size }, uSunDir: { value: this.sky.sun }, uSunCol: { value: this.sky.sunColor }, uAmb: { value: this.sky.ambient }, uRock0: { value: new THREE.Vector3(...this.rock[0]) }, uRock1: { value: new THREE.Vector3(...this.rock[1]) }, uBleu: { value: this.t.trees ? 1 : 0 } },
+      glslVersion: THREE.GLSL3, uniforms: { ...this.sky.read, uBase: { value: this.base }, uRoc: { value: this.roc[0].texture }, uSol: { value: this.roc[1].texture }, uTile: { value: this.base }, uHas: { value: 0 }, uTileBox: { value: new THREE.Vector4(k % 8, k >> 3, 0, 0) }, uWorld: { value: this.t.info.size }, uSunDir: { value: this.sky.sun }, uSunCol: { value: this.sky.sunColor }, uAmb: { value: this.sky.ambient }, uRock0: { value: new THREE.Vector3(...this.rock[0]) }, uRock1: { value: new THREE.Vector3(...this.rock[1]) }, uBleu: { value: this.t.trees ? 1 : 0 } },
       vertexShader: `in float tree; out float vT; out vec3 vW; out vec3 vN; void main(){ vW = position; vN = normal; vT = tree; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: /* glsl */`precision highp float; in vec3 vW; in vec3 vN; in float vT; out vec4 o; uniform sampler2D uBase, uTile; uniform vec3 uRock0, uRock1; uniform float uBleu; uniform float uHas, uWorld; uniform vec4 uTileBox; uniform vec3 uSunDir, uSunCol, uAmb; ${SKY_READ} ${AERIAL} ${HASH}
+      fragmentShader: /* glsl */`precision highp float; in vec3 vW; in vec3 vN; in float vT; out vec4 o; uniform sampler2D uBase, uTile, uRoc, uSol; uniform vec3 uRock0, uRock1; uniform float uBleu; uniform float uHas, uWorld; uniform vec4 uTileBox; uniform vec3 uSunDir, uSunCol, uAmb; ${SKY_READ} ${AERIAL} ${HASH}
         void main(){ vec2 uv = vW.xz / uWorld + 0.5; vec3 b = texture(uBase, uv).rgb; if (uHas > 0.0) b = mix(b, texture(uTile, clamp(uv * 8.0 - uTileBox.xy, 0.001, 0.999)).rgb, uHas);
-          vec3 n = normalize(vN); float dist = distance(vW, cameraPosition), slope = 1.0 - n.y, near = smoothstep(1500.0, 120.0, dist);
-          float lum = dot(b, vec3(0.3, 0.59, 0.11)); float green = smoothstep(0.0, 0.03, b.g - max(b.r, b.b * 1.02));
-          // calcaire : strates et fissures sur les pentes
-          float side = vW.y * 0.16 + fbm(vW.xz * 0.02) * 3.0; vec2 q = abs(n.x) > abs(n.z) ? vW.zy : vW.xy; float strata = vnoise(vec2(q.x * 0.035, side * 3.0)), rock = fbm(q * vec2(0.22, 0.42)), fine = fbm(vW.xz * 0.9 + vW.y);
-          vec3 lime = mix(uRock0, uRock1, smoothstep(0.25, 0.78, rock * 0.62 + strata * 0.42)); b.b = min(b.b, mix(1.0, max(b.g, b.r) * 0.96, uBleu)); float wood = smoothstep(0.8, 2.6, vT); float rk = smoothstep(0.16, 0.42, slope) * (1.0 - 0.55 * green) * (1.0 - wood);
-          b = mix(b * 1.18, lime * (0.55 + 0.9 * lum / 0.42), rk * mix(0.45, 0.78, near)); b *= 1.0 + near * (fine - 0.48) * 0.75 * (0.5 + rk);
-          float gx = fbm(q * 0.5 + 3.0) - 0.47, gy = fbm(q * 0.5 + 21.0) - 0.47; n = normalize(n + near * (0.25 + rk) * vec3(gx, gy * 0.5, gx - gy) * 1.4);
+          if (uMir > 0.5 && vW.y < 0.0) discard;
+          vec3 n = normalize(vN), gn = normalize(cross(dFdx(vW), dFdy(vW))); gn *= sign(dot(gn, cameraPosition - vW)); n = normalize(mix(n, gn, 0.85 * smoothstep(0.12, 0.40, n.y - gn.y) * smoothstep(3000.0, 900.0, distance(vW, cameraPosition)))); vec3 n0 = n; float dist = distance(vW, cameraPosition), slope = 1.0 - n.y, near = smoothstep(1500.0, 120.0, dist);
+          float lum = dot(b, vec3(0.3, 0.59, 0.11)); float green = smoothstep(0.0, 0.03, b.g - max(b.r, b.b * 1.02)), wood = smoothstep(0.8, 2.6, vT), rk = max(smoothstep(0.14, 0.40, slope) * (1.0 - 0.55 * green), smoothstep(0.30, 0.50, slope)) * (1.0 - wood);
+          // roche : bancs et diaclases à trois échelles sur les pentes, pierrier et touffes sur les replats
+          vec2 qa = vW.zy, qb = vW.xy, qt = vW.xz; float wx = smoothstep(0.35, 0.65, abs(n.x) / (abs(n.x) + abs(n.z) + 1e-4)); vec4 F[3], G = vec4(0.0); vec3 bump = vec3(0.0); float cav = 0.0, hue = 0.0, fine;
+          vec2 L[3] = vec2[3](vec2(1.0 / 170.0, 1.0 / 120.0), vec2(1.0 / 37.0, 1.0 / 29.0), vec2(1.0 / 7.3, 1.0 / 6.1)); float K[3] = float[3](1.0, 0.68, 0.5);
+          for (int i = 0; i < 3; i++) { if (i == 2 && dist > 700.0) break; float k = K[i] * (i == 2 ? smoothstep(700.0, 250.0, dist) : 1.0); vec2 of = vec2(0.37, 0.21) * float(i);
+            if (rk > 0.01) { vec4 a = texture(uRoc, qa * L[i] + of), c = texture(uRoc, qb * L[i] + of); bump -= rk * k * (vec3(0.0, (a.g - 0.5) * 2.0, (a.r - 0.5) * 2.0) * wx + vec3((c.r - 0.5) * 2.0, (c.g - 0.5) * 2.0, 0.0) * (1.0 - wx)); vec4 m = mix(c, a, wx); cav += rk * k * (m.a - 0.5); hue += rk * k * (m.b - 0.45); }
+            if (rk < 0.99) { vec4 g = texture(uSol, qt * L[i].x * 1.7 + of); float w = (1.0 - rk) * k * (1.0 - 0.75 * wood); bump -= w * 0.75 * vec3((g.r - 0.5) * 2.0, 0.0, (g.g - 0.5) * 2.0); cav += w * 0.8 * (g.a - 0.5); if (i == 1) G = g; } }
+          fine = 0.48 + cav * 0.5; vec3 lime = mix(uRock0, uRock1, smoothstep(-0.55, 0.75, hue)); b.b = min(b.b, mix(1.0, max(b.g, b.r) * 0.96, uBleu)); lime = mix(lime, lime * vec3(1.12, 0.92, 0.74), 0.55 * smoothstep(0.52, 0.72, texture(uSol, vec2(qt.x + qt.y, vW.y * 0.35) / 410.0).b));
+          b = mix(b * 1.12, lime * (0.60 + 0.78 * lum / 0.42), rk * mix(0.55, 0.80, near)); b *= clamp(1.0 + cav * 0.95, 0.32, 1.5);
+          n = normalize(n + bump * mix(0.55, 1.0, near));
           if (wood > 0.0) { // couvert : houppiers, creux d'ombre, feuillage de près
             vec2 fq = vW.xz * 0.34 + vW.y * 0.21; float crown = fbm(fq), leaf = fbm(vW.xz * 2.1 + vW.yy * 1.7), hole = smoothstep(0.62, 0.30, crown); vec3 fo = mix(vec3(0.030, 0.052, 0.016), vec3(0.120, 0.165, 0.045), smoothstep(0.25, 0.8, crown * 0.6 + leaf * 0.5)) * (0.7 + 1.5 * lum / 0.42); b = mix(b, mix(b * 0.9, fo, 0.72) * (1.0 - 0.45 * hole), wood);
             n = normalize(n + wood * near * vec3(crown - 0.48, 0.35, leaf - 0.48) * 1.5); }
           // frange noire des embruns au ras de l'eau
           float wet = smoothstep(2.6 + 1.2 * fine, 0.7, vW.y) * (1.0 - wood); b *= mix(1.0, 0.34, wet * smoothstep(0.02, 0.2, slope + 0.1)); b = mix(b, b * vec3(0.75, 0.95, 0.65), wet * 0.5);
-          float nl = max(dot(n, uSunDir), 0.0); vec3 c = b * (uAmb * (0.55 + 0.45 * n.y) * 1.25 + uSunCol * nl * 1.45 + uSunCol * 0.10 * max(uSunDir.y, 0.0));
+          vec2 rl = relief(vW.xz); float nl = max(dot(n, uSunDir), 0.0) * rl.x * smoothstep(-0.08, 0.10, dot(n0, uSunDir)), open = rl.y * clamp(1.0 + cav * 0.9, 0.35, 1.25); vec3 c = b * (uAmb * (0.55 + 0.45 * n.y) * 1.25 * mix(0.35, 1.0, open) + uSunCol * nl * 1.55 + uSunCol * (0.05 + 0.13 * max(-n.x * uSunDir.x - n.z * uSunDir.z, 0.0)) * open);
           o = vec4(aerial(c, vW, cameraPosition), 1.0); }`,
     }));
   }
@@ -120,7 +127,7 @@ export async function buildCity(sky: Sky, t: Terrain, url: string, zone: ZoneId)
         else if (vC.a < -0.5) { if (n.y < 0.5) { vec2 f = vec2(dot(vW.xz, vec2(-n.z, n.x)) / 1.1, vW.y / 0.55); f.x += 0.5 * mod(floor(f.y), 2.0); vec2 m = fract(f); b = vec3(0.70, 0.61, 0.46) * (0.82 + 0.3 * h21(floor(f))) * (1.0 - 0.22 * step(m.y, 0.08) - 0.22 * step(m.x, 0.05)); vec2 e = vec2(dot(vW.xz, vec2(-n.z, n.x)) / 7.0, vW.y / 6.0); vec2 q = fract(e) - 0.5; b *= 1.0 - 0.75 * step(abs(q.x), 0.035) * step(abs(q.y), 0.12); } }
         else if (n.y < 0.5) { vec2 f = vec2(dot(vW.xz, vec2(-n.z, n.x)) / 2.9, vW.y / 3.1), id = floor(f), q = fract(f); float win = smoothstep(0.26, 0.31, q.x) * smoothstep(0.74, 0.69, q.x) * smoothstep(0.2, 0.25, q.y) * smoothstep(0.86, 0.81, q.y), h = h21(id + vC.a * 91.0); vec3 g = mix(vec3(0.10, 0.12, 0.14), vec3(0.42, 0.45, 0.42), step(0.55, h)); b = mix(b * 0.93, mix(b, g, win), lod); b *= 0.9 + 0.2 * fbm(vW.xy * 0.2 + vC.a * 40.0);
           em = vec3(1.0, 0.66, 0.32) * win * step(0.8, h21(id * 1.7 + vC.a * 13.0)) * uNight * 0.55 * mix(0.45, 1.0, lod) + vec3(1.0, 0.6, 0.28) * 0.035 * uNight; }
-        vec3 c = b * (uAmb * (0.62 + 0.38 * n.y) * 1.15 + uSunCol * max(dot(n, uSunDir), 0.0) * 1.35 + uSunCol * 0.13 * max(uSunDir.y, 0.0)) + em; o = vec4(aerial(c, vW, cameraPosition), 1.0); }`,
+        if (uMir > 0.5 && vW.y < 0.0) discard; vec2 rl = relief(vW.xz); vec3 c = b * (uAmb * (0.62 + 0.38 * n.y) * 1.15 * mix(0.5, 1.0, rl.y) + uSunCol * max(dot(n, uSunDir), 0.0) * 1.4 * rl.x + uSunCol * (0.05 + 0.10 * max(-dot(n, uSunDir), 0.0))) + em; o = vec4(aerial(c, vW, cameraPosition), 1.0); }`,
   });
   for (const g of cells.values()) { const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(g.p, 3)); q.setAttribute('normal', new THREE.Float32BufferAttribute(g.n, 3)); q.setAttribute('tint', new THREE.Float32BufferAttribute(g.c, 4)); q.setIndex(g.i); const mesh = new THREE.Mesh(q, mat); mesh.matrixAutoUpdate = false; mesh.renderOrder = 1; group.add(mesh); }
   return { group, mat };

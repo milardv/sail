@@ -3,6 +3,18 @@ import type { Mark } from '../sim/world.ts';
 import { DEG } from '../sim/math.ts';
 import type { Sky } from './sky.ts';
 
+/** Brume d'embruns : gouttelettes en suspension, invisibles sauf quand le soleil les traverse. */
+export class Haze {
+  readonly mesh: THREE.Points; private m: THREE.ShaderMaterial;
+  constructor(sky: Sky, n: number) {
+    const p = new Float32Array(n * 3).map(() => Math.random()), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+    this.m = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { t: { value: 0 }, d: { value: new THREE.Vector2() }, k: { value: 0 }, px: { value: 900 }, uL: { value: sky.sun }, uS: { value: sky.sunColor } },
+      vertexShader: `uniform float t, k, px; uniform vec2 d; uniform vec3 uL; out float a; void main(){ vec3 B = vec3(46.0, 7.0, 46.0), s = position; vec3 q = s * B; q.xz += d * (0.55 + 0.45 * fract(s.y * 17.0)); q.x += sin(t * 0.7 + s.z * 40.0) * 0.5; q.z += cos(t * 0.6 + s.x * 40.0) * 0.5; q.xz = mod(q.xz - cameraPosition.xz, B.xz) - B.xz * 0.5 + cameraPosition.xz; q.y = 0.15 + B.y * s.y * s.y + 0.25 * sin(t * 0.9 + s.x * 60.0);
+        vec4 c = viewMatrix * vec4(q, 1.0); vec3 V = normalize(q - cameraPosition); float mu = max(dot(V, uL), 0.0), r = 0.006 + 0.012 * fract(s.x * 91.0), w = r * px / max(-c.z, 0.1); gl_Position = projectionMatrix * c; gl_PointSize = clamp(w, 1.0, 9.0); a = k * (0.05 + 2.4 * pow(mu, 14.0) + 0.5 * pow(mu, 3.0)) * min(w * w, 1.0) * smoothstep(23.0, 13.0, -c.z) * smoothstep(0.8, 2.6, -c.z) * (0.45 + 0.55 * sin(t * (2.0 + 5.0 * s.z) + s.x * 90.0)); }`,
+      fragmentShader: `precision highp float; in float a; out vec4 o; uniform vec3 uS; void main(){ float r = length(gl_PointCoord - 0.5) * 2.0; float v = a * smoothstep(1.0, 0.2, r); if (v < 0.003) discard; o = vec4(uS * vec3(1.0, 0.92, 0.78) * v, 1.0); }` }); this.mesh = new THREE.Points(g, this.m); this.mesh.frustumCulled = false; this.mesh.renderOrder = 5;
+  }
+  update(t: number, dt: number, wx: number, wz: number, h: number) { const u = this.m.uniforms, w = Math.hypot(wx, wz); u.t.value = t % 1000; (u.d.value as THREE.Vector2).x = ((u.d.value as THREE.Vector2).x + wx * 0.45 * dt) % 4600; (u.d.value as THREE.Vector2).y = ((u.d.value as THREE.Vector2).y + wz * 0.45 * dt) % 4600; u.k.value = Math.min(1.3, 0.35 + w * 0.06); u.px.value = h; this.mesh.visible = (u.uS.value as THREE.Color).r > 0.03; }
+}
 /** Pluie : traits accrochés à la caméra. */
 export class Rain {
   readonly mesh: THREE.LineSegments; private m: THREE.ShaderMaterial;

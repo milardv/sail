@@ -4,8 +4,9 @@ vec2 skyUv(vec3 d){ float e = asin(clamp(d.y, 0.0, 1.0)) / 1.5707963; return vec
 vec3 skyDir(vec2 uv){ float e = uv.y * uv.y * 1.5707963, a = (uv.x - 0.5) * 6.2831853; return vec3(sin(a) * cos(e), sin(e), -cos(a) * cos(e)); }
 `;
 export const SKY_READ = /* glsl */`
-uniform sampler2D uSkyA; uniform sampler2D uSkyB; uniform float uSkyMix;
+uniform sampler2D uSkyA; uniform sampler2D uSkyB; uniform float uSkyMix; uniform sampler2D uRel; uniform float uRelS, uMir;
 ${SKY_MAP}
+/** r : soleil, g : ciel visible */ vec2 relief(vec2 p){ vec2 u = p / uRelS + 0.5; return any(greaterThan(abs(u - 0.5), vec2(0.499))) ? vec2(1.0) : textureLod(uRel, u, 0.0).rg; }
 vec4 skyLod(vec3 d, float lod){ vec2 uv = skyUv(d); return mix(textureLod(uSkyA, uv, lod), textureLod(uSkyB, uv, lod), uSkyMix); }
 `;
 export const AERIAL = /* glsl */`
