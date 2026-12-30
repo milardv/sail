@@ -67,6 +67,15 @@ En ligne : https://milardv.github.io/sail/, mis à jour à chaque push sur `main
 - « Contempler » (touche L, menu d'accueil) : sept plans lents (`src/world/plans.ts`), équipage à la manœuvre ; toute commande rend la barre, et la terre devant aussi.
 - Coût : 1 à 1,7 ms de plus par image à format large actif, 0,9 ms en réglage téléphone.
 
+## Côte bretonne, bateaux et faune
+- Maisons de l'Aven (`src/world/maisons.ts`) : bâties sur les emprises de la BD TOPO, longères, chaumières, lucarnes, murets, pierres debout, cabines de Port Manec'h. Marseille garde `buildCity`.
+- Rivage : `estran.ts` (granit étagé par la marée), `rochers.ts` (blocs posés autour du bateau), `woods.ts` (chênes, pins, ajoncs, bruyères, hortensias), sol peint par `SOLS` dans `coast.ts`.
+- `bruit.ts` : bruits lus dans une texture ; à placer après `HASH` dans un shader.
+- Mouillages (`flottille.ts`, `moored.ts`) : voilier, misainier, caseyeur, vedette, plate ; détaillés à moins de 120 m, simplifiés au-delà.
+- Coques (`PATINE` dans `src/boat/model.ts`) : sel, coulures, bordés en relief, vernis. Voiles : plis plus marqués.
+- Faune (`betes.ts` les formes, `faune.ts` la vie) : Aven, goélands, cormorans, huîtriers, aigrettes, hérons, fous de Bassan, dauphins communs ; Marseille, gabians, cormorans, puffins, grands dauphins. Les oiseaux posés s'envolent à l'approche ; nom de l'espèce à la première rencontre, en navigation libre seulement. `game.faune.appelle()` fait venir les dauphins.
+- Coût : environ 1,3 ms de plus par image à Port Manec'h et Kerdruc. `node tools/postes.mjs 5198 "free:kerdruc:brise|1440|810|1" "maisons=game.city.group"` mesure un groupe.
+
 ## Adresses d'essai
 `?dev&go=lesson:virer`, `?dev&go=free:calanques:mistral&h=19`, `?dev&go=race:thermique`, `?dev&go=voyage:planier`, `?dev&go=tuto`, `?dev&go=free:kerdruc:brise&bateau=cotre`
 Bateaux : optimist, laser, hobie, sloop, cotre, class40, imoca, goelette.

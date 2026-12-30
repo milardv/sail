@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import type { Mark } from '../sim/world.ts';
-import { DEG } from '../sim/math.ts';
 import type { Sky } from './sky.ts';
 
 /** Brume d'embruns : gouttelettes en suspension, invisibles sauf quand le soleil les traverse. */
@@ -57,10 +56,4 @@ export class Marks {
 /** Bouée ou naufragé posé sur l'eau, suivi par le jeu. */
 export class Floater { readonly group = new THREE.Group(); constructor(public x: number, public z: number, mesh: THREE.Object3D) { this.group.add(mesh); this.group.position.set(x, 0, z); } update(t: number, h: number) { this.group.position.set(this.x, h, this.z); this.group.rotation.set(Math.sin(t * 1.1 + this.x) * 0.07, 0, Math.sin(t * 0.8 + this.z) * 0.08); } }
 
-/** Goélands. */
-export class Gulls {
-  readonly mesh: THREE.InstancedMesh; private s: { r: number; h: number; w: number; p: number; f: number }[] = []; private m: THREE.ShaderMaterial; private c = new THREE.Vector3(); private o = new THREE.Object3D();
-  constructor(sky: Sky, n = 9) { const g = new THREE.BufferGeometry(); const P = [0, 0, -.28, .07, 0, .1, -.07, 0, .1, 0, 0.02, .38, .05, .01, -.1, .05, .01, .1, .42, .04, -.02, .42, .04, .11, .85, 0, .16, -.05, .01, -.1, -.05, .01, .1, -.42, .04, -.02, -.42, .04, .11, -.85, 0, .16]; g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex([0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 6, 7, 8, 9, 11, 10, 10, 11, 12, 11, 13, 12]); this.m = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, side: THREE.DoubleSide, uniforms: { t: { value: 0 }, uS: { value: sky.sunColor }, uA: { value: sky.ambient } }, vertexShader: `uniform float t; out float k; void main(){ vec3 p = position; float id = float(gl_InstanceID); float gl = smoothstep(-0.2, 0.5, sin(t * 0.33 + id * 2.0)); float a = sin(t * (6.0 + id * 0.3) + id) * 0.55 * gl + 0.12; float x = abs(p.x); p.y += x * a + max(x - 0.42, 0.0) * -a * 0.9; k = x; gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4(p, 1.0); }`, fragmentShader: `precision highp float; in float k; out vec4 o; uniform vec3 uS, uA; void main(){ vec3 c = mix(vec3(0.85), vec3(0.42), smoothstep(0.1, 0.3, k)); if (k > 0.72) c = vec3(0.05); o = vec4(c * (uA + uS * 0.8), 1.0); }` }); this.mesh = new THREE.InstancedMesh(g, this.m, n); this.mesh.frustumCulled = false; for (let i = 0; i < n; i++) this.s.push({ r: 14 + Math.random() * 45, h: 9 + Math.random() * 22, w: (0.12 + Math.random() * 0.12) * (i % 2 ? 1 : -1), p: Math.random() * 7, f: Math.random() }); }
-  update(t: number, dt: number, x: number, z: number, show: boolean) { this.mesh.visible = show; if (!show) return; if (this.c.distanceTo(V3.set(x, 0, z)) > 400) this.c.set(x + 60, 0, z + 40); this.c.lerp(V3.set(x, 0, z), 1 - Math.exp(-dt * 0.05)); this.m.uniforms.t.value = t; this.s.forEach((s, i) => { const a = s.p + t * s.w; this.o.position.set(this.c.x + Math.cos(a) * s.r + 12 * Math.sin(t * 0.05 + i), s.h + Math.sin(t * 0.4 + i) * 2.5, this.c.z + Math.sin(a) * s.r); this.o.rotation.set(0, -a + (s.w > 0 ? Math.PI : 0), s.w > 0 ? 0.35 : -0.35, 'YXZ'); this.o.updateMatrix(); this.mesh.setMatrixAt(i, this.o.matrix); }); this.mesh.instanceMatrix.needsUpdate = true; }
-}
-const V3 = new THREE.Vector3(); void DEG;
+

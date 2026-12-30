@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bruit } from './bruit.ts';
 import { clamp, DEG, lerp, rng, smooth } from '../sim/math.ts';
 import { HASH, SKY_MAP, SKY_READ } from './glsl.ts';
 import { draw, pass } from './pass.ts';
@@ -38,7 +39,7 @@ export class Sky {
     const mk = () => new THREE.WebGLRenderTarget(this.W, this.Hh, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.ClampToEdgeWrapping });
     this.rt = [mk(), mk(), mk()]; for (const t of this.rt) t.texture.generateMipmaps = false;
     this.noise3 = cloudNoise();
-    this.read = { uSkyA: { value: this.rt[0].texture }, uSkyB: { value: this.rt[0].texture }, uSkyMix: { value: 0 }, uHaze: { value: 2.5e-5 }, /** lumière sur le relief, côté du monde, vrai pendant le reflet */ uRel: { value: null }, uRelS: { value: 1 }, uMir: { value: 0 } };
+    this.read = { uSkyA: { value: this.rt[0].texture }, uSkyB: { value: this.rt[0].texture }, uSkyMix: { value: 0 }, uHaze: { value: 2.5e-5 }, /** lumière sur le relief, côté du monde, vrai pendant le reflet */ uRel: { value: null }, uRelS: { value: 1 }, uMir: { value: 0 }, uBruit: { value: bruit() } };
     this.mat = pass(/* glsl */`
       out vec4 o; ${SKY_MAP} ${ATMO} ${HASH}
       precision highp sampler3D; uniform sampler3D uN; uniform vec2 uWind; uniform float uCover, uDense, uCirrus, uBase, uNight; uniform vec3 uAmb;

@@ -76,7 +76,7 @@ export class Ocean {
           vec3 V = cameraPosition - vW; float dist = length(V); V /= dist;
           float edge = 9.0, edgeV = 0.0, edgeS = 0.0; vec3 hq = vec3(99.0); // coque voisine : découpe, contact
           if (dist < 260.0) for (int i = 0; i < 6; i++){ if (i >= uHullN) break; vec2 dc = vW.xz - uHullC[i].xy; if (dot(dc, dc) > uH3.z * uH3.z) continue; vec3 q = (uHull[i] * vec4(vW, 1.0)).xyz; float s = hullS(q), e = hullSide(q, s);
-            if (s > 0.0 && s < 0.995 && e < -0.02 && q.y > -1.15 * uH0.w) discard; e = max(e, max(-s, s - 1.0) * uH0.y); if (e < edge){ edge = e; edgeV = uHullC[i].z; edgeS = s; } if (i == 0) hq = q; }
+            if (s > 0.0 && s < 0.995 + uRudZ.z * clamp(1.15 - q.y / uH2.x, 0.0, 1.6) && e < -0.02 && q.y > -1.15 * uH0.w) discard; e = max(e, max(-s, s - 1.0) * uH0.y); if (e < edge){ edge = e; edgeV = uHullC[i].z; edgeS = s; } if (i == 0) hq = q; }
           float gust = (texture(uGust, (vP - uGustOff) / 1500.0).r - 0.42) * 2.1 + (texture(uGust, (vP - uGustOff) / 1500.0).b - 0.5) * 0.35;
           float shel = texture(uShelter, vP / uWorld + 0.5).r; float w = clamp(uWindK * (1.0 + 1.5 * uGustAmp * gust) * shel, 0.0, 1.6);
           vec4 s0 = texture(uS[0], vP / 389.0), s1 = texture(uS[1], vP / 97.0), s2 = texture(uS[2], vP / 23.0), s3 = texture(uS[3], vP / 5.3);
@@ -115,11 +115,11 @@ export class Ocean {
           vec3 sss = vec3(0.012, 0.115, 0.095) * uSunCol * crest * (back * 2.6 + 0.16 * pow(max(1.0 - nv, 0.0), 2.0)) * sh; body = body * lum * occ + sss * mix(2.6, 1.5, ria) + vec3(0.03, 0.115, 0.112) * turb * (0.45 + 0.9 * texture(uFoamT, vP / 9.0).b) * lum * 0.62;
           ${UNDER}
           // écume : moutons, sillage, ressac
-          float cap = (s0.z * 0.75 + s1.z) * smoothstep(0.38, 0.72, w) * vAmp; float shore = dep > 2.6 ? 0.0 : smoothstep(1.5, 0.05, dep - 0.25 * sin(uTime * 0.7 + fbm(vP / 14.0) * 9.0)) * (0.35 + 0.75 * vAmp);
+          float cap = (s0.z * 0.75 + s1.z) * smoothstep(0.38, 0.72, w) * vAmp; float shore = dep > 2.6 ? 0.0 : smoothstep(1.5, 0.05, dep - 0.25 * sin(uTime * 0.7 + fbm(vP / 14.0) * 9.0)) * (0.35 + 0.75 * vAmp) * (1.0 - 0.88 * ria);
           float fa = clamp(cap * 0.95 + wakeF + shore * 0.8, 0.0, 1.0);
           // liseré d'écume que la coque entretient en avançant
           float rim = 0.0; if (edge < 0.9) { float jit = texture(uFoamT, vP / 1.7).b; float sp = clamp(edgeV / 3.2, 0.0, 1.6); rim = smoothstep((0.05 + 0.42 * sp * jit) * (1.0 + 0.9 * smoothstep(0.45, 0.05, edgeS) * sp), 0.0, edge) * (0.22 + 0.62 * sp); fa = max(fa, clamp(rim * (0.55 + 0.7 * jit), 0.0, 1.0)); }
-          float foam = 0.0, relief = 0.5; if (fa > 0.01) { vec2 fp = vP + s1.xy * 0.5 + s2.xy * 0.25; foam = foamAt(fp, fa, relief); if (dist < 40.0) { vec2 ld = normalize(L.xz + 1e-4) * 0.05; relief += (relief - texture(uFoamT, (fp + ld) / 5.3).r * 0.434 - texture(uFoamT, mat2(0.78, 0.63, -0.63, 0.78) * (fp + ld) / 1.9 + 0.31).r * 0.266 - 0.15) * 1.5 * smoothstep(40.0, 15.0, dist); relief = clamp(relief, 0.0, 1.3); } foam = mix(fa * fa * 0.75, foam, smoothstep(260.0, 60.0, dist)); }
+          fa = min(fa, 0.84); float foam = 0.0, relief = 0.5; if (fa > 0.01) { vec2 fp = vP + s1.xy * 0.5 + s2.xy * 0.25; foam = foamAt(fp, fa, relief); if (dist < 40.0) { vec2 ld = normalize(L.xz + 1e-4) * 0.05; relief += (relief - texture(uFoamT, (fp + ld) / 5.3).r * 0.434 - texture(uFoamT, mat2(0.78, 0.63, -0.63, 0.78) * (fp + ld) / 1.9 + 0.31).r * 0.266 - 0.15) * 1.5 * smoothstep(40.0, 15.0, dist); relief = clamp(relief, 0.0, 1.3); } foam = mix(fa * fa * 0.75, foam, smoothstep(260.0, 60.0, dist)); }
           vec3 col = mix(body, refl, F) + spec * (1.0 - foam); vec3 fc = mix(vec3(0.50, 0.70, 0.72), vec3(0.90, 0.92, 0.92), smoothstep(0.15, 0.75, foam * (0.4 + 0.6 * fa))) * (uAmb * 0.85 + uSunCol * (0.25 + 0.75 * max(dot(n, L), 0.0)) * 1.05 * sh) * (0.70 + 0.42 * relief) * mix(1.0, occ, 0.5);
           col = mix(col, fc, foam * 0.94); o = vec4(aerial(col, vW, cameraPosition), 1.0);
         }`,

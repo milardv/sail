@@ -5,7 +5,7 @@ import type { Ship } from '../sim/ships.ts';
 export const CARENE: Record<string, THREE.IUniform> = { uH0: { value: new THREE.Vector4() }, uH1: { value: new THREE.Vector4() }, uH2: { value: new THREE.Vector4() }, uH3: { value: new THREE.Vector4() }, uKeelY: { value: new THREE.Vector4() }, uKeelZ: { value: new THREE.Vector4() }, uRudZ: { value: new THREE.Vector4() } };
 export function setCarene(s: Ship) {
   const h = s.hull, k = h.keel, r = h.rud, S = (n: string, a: number, b: number, c: number, d: number) => (CARENE[n].value as THREE.Vector4).set(a, b, c, d);
-  S('uH0', h.bow, h.len, h.half, h.depth); S('uH1', h.p, h.pw, h.nar, h.nar0); S('uH2', h.fb0, h.fb0 - h.fb1, h.flare, h.off); S('uH3', h.blunt, h.rake / h.len, Math.max(s.loa, 5) * 0.72, h.len / 9.3); S('uKeelY', k[0], k[1], r[0], r[1]); S('uKeelZ', k[2], k[3], k[4], k[5]); S('uRudZ', r[2], r[3], 0, 0);
+  S('uH0', h.bow, h.len, h.half, h.depth); S('uH1', h.p, h.pw, h.nar, h.nar0); S('uH2', h.fb0, h.fb0 - h.fb1, h.flare, h.off); S('uH3', h.blunt, h.rake / h.len, Math.max(s.loa, 5) * 0.72, h.len / 9.3); S('uKeelY', k[0], k[1], r[0], r[1]); S('uKeelZ', k[2], k[3], k[4], k[5]); S('uRudZ', r[2], r[3], Math.min(0, h.tail) / h.len, 0);
 }
 /** La carène en formule, dans le repère du bateau : coupe au ras de l'eau, contact et œuvres vives vues par transparence. */
 export const CARENE_GLSL = /* glsl */`uniform vec4 uH0, uH1, uH2, uH3, uKeelY, uKeelZ, uRudZ;
