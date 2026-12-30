@@ -1,5 +1,5 @@
 import { clamp, DEG, ease, G, lerp, smooth, table, wrap } from './math.ts';
-import type { WaveSample } from './waves.ts';
+import { CHINE, type HullSea, hullSea, STATIONS, STATION_STEP, stationX, type WaveSample } from './waves.ts';
 
 /** Sloop de croisière de 9,6 m. Repère : x monde = est, z = sud ; cap ψ horaire depuis le nord ; tribord et gîte tribord positifs. */
 export const SPEC = {
@@ -19,8 +19,16 @@ export interface Env {
   wind(x: number, z: number, out: { x: number; z: number }): void;
   sea(x: number, z: number, out: WaveSample): void;
   depth(x: number, z: number): number;
+  /** L'eau sous toute la carène ; à défaut, on interroge `sea` point par point. */
+  hull?(x: number, z: number, fx: number, fz: number, out: HullSea): void;
 }
 export type BoatEvent = { type: 'gybe' | 'tack' | 'slam' | 'boom' | 'ground' | 'jib'; power: number };
+
+/** Part de flottaison portée par chaque couple, de l'arrière vers l'avant. */
+const PART = (() => { const w = Array.from({ length: STATIONS }, (_, i) => { const s = clamp((4.75 - stationX(i)) / 9.3, 0, 1); return Math.sin(Math.PI / 2 * s ** 0.72) ** 0.92 * (1 - 0.30 * smooth(0.62, 1, s)); }), t = w.reduce((a, b) => a + b, 0); return w.map(x => x / t); })();
+const LEVER = PART.reduce((a, w, i) => a + w * stationX(i) ** 2, 0), TRIM0 = PART.reduce((a, w, i) => a + w * stationX(i), 0);
+/** Évasement des œuvres mortes : l'étrave s'élargit en s'enfonçant, le tableau aussi. */
+const FLARE = [0.5, 0.25, 0.15, 0.15, 0.3, 0.75, 1.5];
 
 const SIDE_LIM = 88;
 export const mainLimit = (sheet: number) => (2 + (SIDE_LIM - 2) * sheet) * DEG;
@@ -44,7 +52,7 @@ export class Boat {
   events: BoatEvent[] = [];
   private tackSign = 0; private slamWait = 0; private jibWait = 0;
   private air = { x: 0, z: 0 }; private wv: WaveSample = { h: 0, sx: 0, sz: 0, vx: 0, vy: 0, vz: 0 };
-  private prevBow = 0; readonly rnd: () => number;
+  private hs = hullSea(); /** vitesse à laquelle l'eau monte sur chaque couple, et enfoncement par rapport au repos (arrière vers avant) */ readonly entry = new Float32Array(STATIONS); readonly sunk = new Float32Array(STATIONS); /** eau écrasée par l'étrave, lissée : son et embruns */ bowWash = 0; readonly rnd: () => number;
   constructor(rnd: () => number = Math.random) { this.rnd = rnd; }
 
   get sog() { return Math.hypot(this.u, this.v); }
@@ -68,17 +76,15 @@ export class Boat {
   }
   private fm = { x: 0, y: 0, n: 0, a: 0 }; private fj = { x: 0, y: 0, n: 0, a: 0 };
 
+  private probe(env: Env, s: number, c: number) {
+    const H = this.hs, wv = this.wv; for (let i = 0; i < STATIONS + 6; i++) { const k = i - STATIONS, f = stationX(i < STATIONS ? i : 1 + (k >> 1) * 2), l = i < STATIONS ? 0 : k & 1 ? -CHINE : CHINE; env.sea(this.x + s * f + c * l, this.z - c * f + s * l, wv); H.h[i] = wv.h; if (i < STATIONS) H.vy[i] = wv.vy; if (i === 3) { H.vx = wv.vx; H.vz = wv.vz; } }
+  }
   step(dt: number, env: Env) {
     const s = Math.sin(this.heading), c = Math.cos(this.heading), ch = Math.cos(this.heel), sh = Math.sin(this.heel);
-    // --- eau : cinq points sous la coque
-    const wv = this.wv, L = 3.3, B = 1.15;
-    env.sea(this.x + s * L, this.z - c * L, wv); const hb = wv.h;
-    env.sea(this.x - s * L, this.z + c * L, wv); const hs = wv.h;
-    env.sea(this.x + c * B, this.z + s * B, wv); const hr = wv.h;
-    env.sea(this.x - c * B, this.z - s * B, wv); const hl = wv.h;
-    env.sea(this.x, this.z, wv);
-    const wu = (wv.vx * s - wv.vz * c) * 0.55, wvS = (wv.vx * c + wv.vz * s) * 0.55;
-    const hMean = (hb + hs + hr + hl + 2 * wv.h) / 6, slopeF = (hb - hs) / (2 * L), slopeS = (hr - hl) / (2 * B);
+    // --- eau : sept couples et trois paires de bouchains
+    const wv = this.wv, H = this.hs; if (env.hull) env.hull(this.x, this.z, s, -c, H); else this.probe(env, s, c);
+    const wu = (H.vx * s - H.vz * c) * 0.55, wvS = (H.vx * c + H.vz * s) * 0.55; let hMean = 0, tilt = 0; for (let i = 0; i < STATIONS; i++) { hMean += PART[i] * H.h[i]; tilt += PART[i] * stationX(i) * H.h[i]; }
+    const slopeF = (tilt - TRIM0 * hMean) / (LEVER - TRIM0 * TRIM0), sB = (H.h[11] - H.h[12]) / (2 * CHINE), sM = (H.h[9] - H.h[10]) / (2 * CHINE), sS = (H.h[7] - H.h[8]) / (2 * CHINE), slopeS = (sB + 2 * sM + sS) / 4; void wv;
     const u = this.u - wu, v = this.v - wvS, V = Math.hypot(u, v); this.waterSpeed = V;
 
     // --- vent apparent
@@ -164,7 +170,8 @@ export class Boat {
     const Fn = au / Math.sqrt(G * SPEC.lwl), hd = Math.abs(this.heel) / DEG;
     const Rt = 0.5 * RHO_W * 21.5 * 0.0040 * u * u + WEIGHT * table(RR, Fn) * (1 + 0.28 * (hd / 30) ** 2);
     X -= dir * Rt + 14 * u; if (u < 0) X += 420 * u * u; // le tableau arrière freine en marche arrière
-    X -= dir * 14000 * this.q * this.q * clamp(au / 2.8, 0.05, 1.1) + WEIGHT * slopeF * 0.85; Y -= WEIGHT * slopeS * 0.35;
+    X -= dir * 5500 * this.q * this.q * clamp(au / 2.8, 0.05, 1.1) + WEIGHT * slopeF * 0.85; Y -= WEIGHT * slopeS * 0.35;
+    N -= WEIGHT * 0.25 * 0.35 * 2 * STATION_STEP * (sB - sS); // une mer de l'arrière cherche à mettre le bateau en travers
 
     // --- moteur, mouillage, échouement
     X += this.engine * 1150 * clamp(1 - u / 4.2 * Math.sign(this.engine || 1), 0, 1.2);
@@ -195,14 +202,18 @@ export class Boat {
     this.heading = wrap(this.heading + this.r * dt);
     this.x += (this.u * s + this.v * c) * dt; this.z += (-this.u * c + this.v * s) * dt;
 
-    // tangage et pilonnement : oscillateurs excités par l'eau réelle
-    const squat = clamp(Fn - 0.33, 0, 0.3) * 0.09 - this.drive * 2.6e-6, tp = Math.atan(slopeF) + squat;
-    this.q += (9.5 * (tp - this.pitch) - 2.1 * this.q) * dt; this.pitch += this.q * dt;
-    this.w += (13 * (hMean - this.y) - 3.6 * this.w) * dt; this.y += this.w * dt;
-    // l'étrave tape dans la vague
-    const bow = this.y + this.pitch * 4.2 - hb, rate = (bow - this.prevBow) / dt; this.prevBow = bow; this.slamWait -= dt;
-    if (rate < -0.95 && bow < 0.12 && this.slamWait <= 0 && this.u > 1) {
-      const pw = clamp((-rate - 0.8) * 0.55 * this.u / 3, 0, 1.6); this.u *= 1 - 0.05 * pw; this.slamWait = 0.7; if (pw > 0.12) this.events.push({ type: 'slam', power: pw });
+    // tangage et pilonnement : chaque couple flotte pour son compte
+    const squat = clamp(Fn - 0.33, 0, 0.3) * 0.09 - this.drive * 2.6e-6 - 0.02 * sh * sh; let lift = 0, trim = 0, hit = 0;
+    for (let i = 0; i < STATIONS; i++) {
+      const x = stationX(i), d = H.h[i] - this.y - this.pitch * x, e = H.vy[i] - this.w - this.q * x + this.u * (this.pitch - slopeF) * 0.6; this.sunk[i] = d; this.entry[i] = e;
+      const dry = -0.40, wet = d < dry ? dry : d > 0 ? d * (1 + FLARE[i] * Math.min(d, 1)) : d; let f = 15 * wet + (d > dry ? 3.2 : 0.4) * e;
+      if (i > 3 && e > 0.6 && d > -0.35 && d < 0.7) { const p = FLARE[i] * (e - 0.6) ** 2; f += 5 * p; hit += p * PART[i]; } // l'étrave évasée tape
+      lift += PART[i] * f; trim += PART[i] * x * f;
+    }
+    this.w += lift * dt; this.y += this.w * dt; this.q += ((trim - TRIM0 * lift) / LEVER * 0.78 + 9 * squat) * dt; this.pitch += this.q * dt; this.u *= 1 - Math.min(0.02, hit * 0.55 * dt);
+    const top = STATIONS - 1, e6 = this.entry[top], d6 = this.sunk[top]; this.bowWash = ease(this.bowWash, clamp((e6 * 0.55 + Math.max(u, 0) * 0.16) * (d6 > -0.45 ? 1 : 0), 0, 1.6), 9, dt); this.slamWait -= dt;
+    if (e6 > 1.0 && d6 > -0.12 && d6 < 0.45 && this.slamWait <= 0 && this.u > 1) {
+      const pw = clamp((e6 - 0.8) * 0.55 * this.u / 3, 0, 1.6); this.u *= 1 - 0.04 * pw; this.slamWait = 0.7; if (pw > 0.12) this.events.push({ type: 'slam', power: pw });
     }
 
     const sg = this.twa >= 0 ? 1 : -1;

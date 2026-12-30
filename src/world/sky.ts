@@ -34,7 +34,7 @@ export class Sky {
   private noise3: THREE.Data3DTexture; private env: THREE.WebGLRenderTarget | null = null; private pmrem: THREE.PMREMGenerator; private envScene = new THREE.Scene(); private envAge = 99; private t = 0;
 
   constructor(private r: THREE.WebGLRenderer, quality: number) {
-    this.W = [2048, 3072, 4096][quality]; this.Hh = this.W / 4; this.bands = [96, 72, 72][quality];
+    this.W = [2048, 3072, 4096][quality]; this.Hh = this.W / 4; this.bands = [144, 120, 96][quality];
     const mk = () => new THREE.WebGLRenderTarget(this.W, this.Hh, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.ClampToEdgeWrapping });
     this.rt = [mk(), mk(), mk()]; for (const t of this.rt) t.texture.generateMipmaps = false;
     this.noise3 = cloudNoise();
@@ -80,7 +80,7 @@ export class Sky {
     const dg = new THREE.SphereGeometry(1, 48, 32);
     const dm = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, side: THREE.BackSide, depthWrite: false, uniforms: { ...this.read, uSun: { value: this.sun }, uSunCol: { value: this.sunColor }, uNight: { value: 0 }, uTime: { value: 0 }, uEnv: { value: 0 }, uFlash: { value: 0 } },
-      vertexShader: `out vec3 vD; uniform float uEnv; void main(){ vD = position; vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position * 100.0, 1.0); gl_Position = p; }`,
+      vertexShader: `out vec3 vD; uniform float uEnv; void main(){ vD = position; vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position * 100.0, 1.0); if (uEnv < 0.5) p.z = ${r.capabilities.reversedDepthBuffer ? '0.0' : 'p.w'}; gl_Position = p; }`, // au fond : dessiné en dernier, là où rien ne le cache
       fragmentShader: /* glsl */`precision highp float; in vec3 vD; out vec4 o; ${SKY_READ} ${HASH} uniform vec3 uSun, uSunCol; uniform float uNight, uTime, uEnv, uFlash;
         void main(){ vec3 d = normalize(vD); float below = smoothstep(0.0, -0.35, d.y); vec4 s = skyLod(vec3(d.x, max(d.y, 0.0), d.z), 0.0); vec3 c = s.rgb;
           if (uEnv < 0.5) { float m = dot(d, uSun); float disk = smoothstep(0.999945, 0.999975, m); c += uSunCol * (disk * 260.0 + 1.6 * pow(max(m, 0.0), 1800.0) + 0.12 * pow(max(m, 0.0), 90.0)) * s.a * s.a;
@@ -90,10 +90,10 @@ export class Sky {
           if (uEnv > 0.5) c = mix(c, vec3(0.02, 0.075, 0.11) * (0.25 + 1.4 * skyLod(vec3(0.0, 1.0, 0.0), 6.0).g), below);
           o = vec4(c, 1.0); }`,
     });
-    this.dome = new THREE.Mesh(dg, dm); this.dome.frustumCulled = false; this.dome.renderOrder = -10;
+    this.dome = new THREE.Mesh(dg, dm); this.dome.frustumCulled = false; this.dome.renderOrder = 10;
     const em = dm.clone(); em.uniforms = { ...dm.uniforms, uEnv: { value: 1 } }; const ed = new THREE.Mesh(dg, em); ed.frustumCulled = false; this.envScene.add(ed);
     this.pmrem = new THREE.PMREMGenerator(r);
-    this.light.castShadow = true; this.light.shadow.mapSize.set(2048, 2048);
+    this.light.castShadow = true; { const n = quality ? 2048 : 1024; this.light.shadow.mapSize.set(n, n); }
   }
 
   /** Position du soleil pour Marseille, à la mi-juin par défaut. */

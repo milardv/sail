@@ -4,19 +4,33 @@ import { Wind, type Terrain } from '../sim/world.ts';
 import { AERIAL, HASH, SKY_READ } from './glsl.ts';
 import { draw, pass } from './pass.ts';
 import type { Sky } from './sky.ts';
+import { FOAM_GLSL, foamTexture } from './foam.ts';
 
-const N = 256;
-export const HULL_GLSL = /* glsl */`
-// demi-largeur de la coque à la flottaison (x : 0 à l'étrave, 1 au tableau)
-float hullHalf(float s){ s = clamp(s, 0.0, 1.0); return 1.56 * pow(sin(1.5707963 * pow(s, 0.72)), 0.92) * (1.0 - 0.30 * smoothstep(0.62, 1.0, s)); }`;
+/** Finesse de chaque nappe de vagues : au moins quatre points pour la plus courte. */
+const N = [128, 128, 128, 192];
+/** La carène en formule, dans le repère du bateau : coupe au ras de l'eau, contact et œuvres vives vues par transparence. */
+const HULL_GLSL = /* glsl */`
+float hullHalf(float s){ return 1.56 * pow(sin(1.5707963 * pow(s, 0.72)), 0.92) * (1.0 - 0.30 * smoothstep(0.62, 1.0, s)); }
+float hullS(vec3 q){ float s = (q.z + 4.75) / 9.3; return s - 0.0301 * pow(1.0 - clamp(s, 0.0, 1.0), 6.0) * (1.0 - q.y / 1.34); }
+// distance latérale à la coque, négative dedans
+float hullSide(vec3 q, float s){ float c = clamp(s, 0.004, 0.995), hw = hullHalf(c); if (q.y > 0.0) return abs(q.x) - hw - (0.055 + 0.075 * smoothstep(0.0, 0.25, c)) * pow(q.y / 1.2, 0.8);
+  float yk = -0.52 * pow(max(0.0, sin(3.14159 * clamp(c * 0.93 + 0.05, 0.0, 1.0))), 0.75) + 0.10 * smoothstep(0.85, 1.0, c), sa = pow(clamp(q.y / min(yk, -0.02), 0.0, 1.0), 0.87); return sa > 0.985 ? abs(q.x) + 0.05 : abs(q.x) - hw * pow(max(0.0, 1.0 - sa * sa), 0.36); }`;
+
+/** À travers l'eau claire : bordés, quille et safran du bateau du joueur, de plus en plus bleus avec l'épaisseur d'eau. */
+const UNDER = /* glsl */`if (dist < 45.0 && abs(hq.x) < 3.4 && hq.z > -6.0 && hq.z < 6.4 && nv > 0.10) {
+            vec3 T = mat3(uHull[0]) * refract(-V, n, 0.752); float t = 0.0, st = 0.07, hit = -1.0; vec3 q = hq;
+            for (int i = 0; i < 9; i++){ float a = t; t += st; st *= 1.42; q = hq + T * t; float s = hullS(q); if (s > 0.002 && s < 0.99 && hullSide(q, s) < 0.0 && q.y > -0.56) { for (int j = 0; j < 4; j++){ float m = (a + t) * 0.5; q = hq + T * m; if (hullSide(q, hullS(q)) < 0.0) t = m; else a = m; } hit = t; break; } }
+            vec3 pc = q.y > 0.13 ? uTop : q.y > 0.075 ? vec3(0.58, 0.55, 0.46) : uPaint; float lit = 0.30 + 0.22 * smoothstep(-0.5, 0.0, q.y);
+            float tk = -hq.x / (abs(T.x) < 1e-4 ? 1e-4 : T.x); if (tk > 0.0 && tk < 7.0 && (hit < 0.0 || tk < hit)) { vec3 k = hq + T * tk; float v = clamp((-0.42 - k.y) / 1.30, 0.0, 1.0); bool keel = k.y < -0.36 && k.y > -1.97 && k.z > mix(-0.75, -0.25, v) && k.z < mix(1.0, 0.9, v), rud = k.y < -0.10 && k.y > -1.5 && k.z > 3.84 && k.z < 4.34; if (keel || rud) { hit = tk; pc = vec3(0.012, 0.017, 0.022); lit = 0.9; } }
+            if (hit > 0.0) { vec3 thru = exp(-vec3(0.62, 0.12, 0.08) * hit * 2.1 - 0.42 * hit) * 0.86; body = mix(body, pc * lum * lit * (0.55 + 0.45 * sh), thru * (1.0 - 0.8 * turb)); } }`;
 
 export class Ocean {
   sea: Cascade[] = []; readonly mesh: THREE.Mesh; readonly mat: THREE.ShaderMaterial; readonly shared: Record<string, THREE.IUniform>;
   private spectra: THREE.ShaderMaterial[] = []; private rts: THREE.WebGLRenderTarget[][]; private flip = 0; private gustTex: THREE.DataTexture; private shelterTex: THREE.DataTexture;
 
-  constructor(private r: THREE.WebGLRenderer, sky: Sky, wind: Wind, terrain: Terrain, reflect: THREE.Texture) {
-    const mk = () => new THREE.WebGLRenderTarget(N, N, { count: 2, type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: 4 });
-    this.rts = CASCADES.map(() => [mk(), mk()]);
+  constructor(private r: THREE.WebGLRenderer, sky: Sky, wind: Wind, terrain: Terrain, reflect: THREE.Texture, light = false) {
+    const mk = (n: number) => new THREE.WebGLRenderTarget(n, n, { count: 2, type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: 4 });
+    this.rts = CASCADES.map((_, i) => [mk(N[i]), mk(N[i])]);
     this.spectra = CASCADES.map((c, i) => pass(/* glsl */`
       layout(location = 0) out vec4 o0; layout(location = 1) out vec4 o1;
       uniform vec4 uW[${c.count}]; uniform float uO[${c.count}]; uniform float uT, uDt, uFoam; uniform sampler2D uPrev;
@@ -33,13 +47,13 @@ export class Ocean {
     this.shared = {
       uD: { value: this.rts.map(a => a[0].textures[0]) }, uS: { value: this.rts.map(a => a[0].textures[1]) },
       uGust: { value: this.gustTex }, uShelter: { value: this.shelterTex }, uGustOff: { value: new THREE.Vector2() }, uGustAmp: { value: 0.3 }, uWorld: { value: terrain.info.size }, uTime: { value: 0 },
-      uWake: { value: null }, uWakeBox: { value: new THREE.Vector4(0, 0, 1, 0) },
+      uWake: { value: null }, uWakeB: { value: null }, uWakeBox: { value: new THREE.Vector4(0, 0, 1, 0) },
     };
     this.mat = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, lights: true,
       uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...sky.read, ...this.shared,
         uSunDir: { value: sky.sun }, uSunCol: { value: sky.sunColor }, uAmb: { value: sky.ambient }, uDepth: { value: depth }, uWindK: { value: 0.4 }, uReflect: { value: reflect }, uReflectOn: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) },
-        uHull: { value: [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4()] }, uHullN: { value: 0 }, uNight: { value: 0 }, uMoon: { value: new THREE.Vector3(-0.45, 0.62, 0.5).normalize() }, uRain: { value: 0 }, uLow: { value: 0 } },
+        uHull: { value: [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4()] }, uHullC: { value: Array.from({ length: 6 }, () => new THREE.Vector3()) }, uHullN: { value: 0 }, uFoamT: { value: foamTexture(r) }, uPaint: { value: new THREE.Color('#e4492a').multiplyScalar(0.62) }, uTop: { value: new THREE.Color('#12303f') }, uNight: { value: 0 }, uMoon: { value: new THREE.Vector3(-0.45, 0.62, 0.5).normalize() }, uRain: { value: 0 }, uLow: { value: 0 } },
       vertexShader: /* glsl */`
         #include <common>
         #include <shadowmap_pars_vertex>
@@ -48,8 +62,8 @@ export class Ocean {
         void main(){
           vec2 p = (modelMatrix * vec4(position, 1.0)).xz; float d = distance(p, cameraPosition.xz), cell = max(d * 0.026, 0.05);
           float a = texture(uShelter, p / uWorld + 0.5).g; if (max(abs(p.x), abs(p.y)) > uWorld * 0.499) a = 1.0;
-          vec3 D = textureLod(uD[0], p / 389.0, log2(max(cell / 1.52, 1.0))).xyz + textureLod(uD[1], p / 97.0, log2(max(cell / 0.38, 1.0))).xyz * smoothstep(900.0, 300.0, d);
-          if (d < 90.0) D += textureLod(uD[2], p / 23.0, log2(max(cell / 0.09, 1.0))).xyz * smoothstep(90.0, 40.0, d);
+          vec3 D = textureLod(uD[0], p / 389.0, log2(max(cell / 3.04, 1.0))).xyz + textureLod(uD[1], p / 97.0, log2(max(cell / 0.76, 1.0))).xyz * smoothstep(900.0, 300.0, d);
+          if (d < 90.0) D += textureLod(uD[2], p / 23.0, log2(max(cell / 0.18, 1.0))).xyz * smoothstep(90.0, 40.0, d);
           D *= a; D.xz *= smoothstep(9000.0, 3000.0, d); vec2 wu = (p - uWakeBox.xy) * uWakeBox.z + 0.5; if (all(greaterThan(wu, vec2(0.01))) && all(lessThan(wu, vec2(0.99)))) D.y += textureLod(uWake, wu, 0.0).r;
           vec3 w = vec3(p.x + D.x, D.y, p.y + D.z); vP = p; vAmp = a; vH = D.y; vW = w;
           vec4 worldPosition = vec4(w, 1.0); vec3 transformedNormal = vec3(0.0, 1.0, 0.0);
@@ -63,36 +77,35 @@ export class Ocean {
         #include <shadowmap_pars_fragment>
         #include <shadowmask_pars_fragment>
         in vec2 vP; in vec3 vW; in float vAmp; in float vH; out vec4 o;
-        ${SKY_READ} ${AERIAL} ${HASH} ${HULL_GLSL}
-        uniform sampler2D uS[4]; uniform sampler2D uGust, uShelter, uWake, uDepth, uReflect; uniform vec4 uWakeBox; uniform vec2 uGustOff, uRes; uniform float uGustAmp, uWorld, uTime, uWindK, uReflectOn, uNight, uRain; uniform vec3 uSunDir, uSunCol, uAmb, uMoon; uniform mat4 uHull[6]; uniform int uHullN;
-        float bubbles(vec2 p){ vec2 i = floor(p), f = fract(p); float m = 1.0, m2 = 1.0; for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++){ vec2 g = vec2(x, y); vec2 q = g + vec2(h21(i + g), h21(i + g + 31.7)) - f; float d = dot(q, q); if (d < m){ m2 = m; m = d; } else m2 = min(m2, d); } return sqrt(m2) - sqrt(m); }
-        // dentelle d'écume : cellules déformées par le clapot, plus ou moins refermées
-        float foamTex(vec2 p, vec2 warp, float a){ float n = fbm(p * 0.9); vec2 q = p + warp + 0.35 * vec2(n, fbm(p * 2.1 + 9.0)); float b = bubbles(q * 1.9), c = bubbles(q * 6.3 + 4.0); float lace = 1.0 - smoothstep(0.0, (0.12 + 0.7 * a) * (0.35 + 1.3 * n), b), fine = 1.0 - smoothstep(0.0, 0.6, c); float v = n * 0.62 + lace * (0.16 + 0.26 * a) + fine * 0.26; return clamp(smoothstep(1.02 - a, 1.55 - a * 0.95, v), 0.0, 1.0); }
+        ${SKY_READ} ${AERIAL} ${HASH} ${HULL_GLSL} ${FOAM_GLSL}
+        uniform sampler2D uS[4]; uniform sampler2D uGust, uShelter, uWake, uWakeB, uDepth, uReflect; uniform vec3 uHullC[6], uPaint, uTop; uniform vec4 uWakeBox; uniform vec2 uGustOff, uRes; uniform float uGustAmp, uWorld, uTime, uWindK, uReflectOn, uNight, uRain; uniform vec3 uSunDir, uSunCol, uAmb, uMoon; uniform mat4 uHull[6]; uniform int uHullN;
         void main(){
           vec3 V = cameraPosition - vW; float dist = length(V); V /= dist;
-          if (dist < 260.0) for (int i = 0; i < 6; i++){ if (i >= uHullN) break; vec3 q = (uHull[i] * vec4(vW, 1.0)).xyz; float s = (q.z + 4.75) / 9.3; s -= 0.0301 * pow(1.0 - clamp(s, 0.0, 1.0), 6.0) * (1.0 - q.y / 1.34); if (s > 0.0 && s < 0.995) { // section réelle : la carène se resserre sous la flottaison
-              float yk = -0.52 * pow(max(0.0, sin(3.14159 * clamp(s * 0.93 + 0.05, 0.0, 1.0))), 0.75) + 0.10 * smoothstep(0.85, 1.0, s), r = clamp(q.y / min(yk, -0.02), 0.0, 1.0), sa = pow(r, 0.87); if (r < 0.98 && abs(q.x) < hullHalf(s) * pow(max(0.0, 1.0 - sa * sa), 0.36) * 0.985 - 0.02) discard; } }
+          float edge = 9.0, edgeV = 0.0, edgeS = 0.0; vec3 hq = vec3(99.0); // coque voisine : découpe, contact
+          if (dist < 260.0) for (int i = 0; i < 6; i++){ if (i >= uHullN) break; vec2 dc = vW.xz - uHullC[i].xy; if (dot(dc, dc) > 42.0) continue; vec3 q = (uHull[i] * vec4(vW, 1.0)).xyz; float s = hullS(q), e = hullSide(q, s);
+            if (s > 0.0 && s < 0.995 && e < -0.02 && q.y > -0.6) discard; e = max(e, max(-s, s - 1.0) * 9.3); if (e < edge){ edge = e; edgeV = uHullC[i].z; edgeS = s; } if (i == 0) hq = q; }
           float gust = (texture(uGust, (vP - uGustOff) / 1500.0).r - 0.42) * 2.1 + (texture(uGust, (vP - uGustOff) / 1500.0).b - 0.5) * 0.35;
           float shel = texture(uShelter, vP / uWorld + 0.5).r; float w = clamp(uWindK * (1.0 + 1.5 * uGustAmp * gust) * shel, 0.0, 1.6);
           vec4 s0 = texture(uS[0], vP / 389.0), s1 = texture(uS[1], vP / 97.0), s2 = texture(uS[2], vP / 23.0), s3 = texture(uS[3], vP / 5.3);
-          vec4 s4 = texture(uS[3], mat2(0.8, 0.6, -0.6, 0.8) * vP / 1.63);
+          vec2 p4 = mat2(0.8, 0.6, -0.6, 0.8) * vP / 1.63, gx = dFdx(p4), gy = dFdy(p4); vec4 s4 = dist < 40.0 ? textureGrad(uS[3], p4, gx, gy) : vec4(0.0);
           float rip = smoothstep(0.05, 0.5, w) * (0.55 + 0.75 * w), a2 = vAmp * (0.45 + 0.65 * min(w * 1.4, 1.2)), a4 = rip * 0.42 * smoothstep(40.0, 4.0, dist);
           vec2 S = (s0.xy + s1.xy) * vAmp + s2.xy * a2 + s3.xy * rip + mat2(0.8, -0.6, 0.6, 0.8) * s4.xy * a4;
           float var = max(s0.w - dot(s0.xy, s0.xy), 0.0) * vAmp * vAmp + max(s1.w - dot(s1.xy, s1.xy), 0.0) * vAmp * vAmp + max(s2.w - dot(s2.xy, s2.xy), 0.0) * a2 * a2 + max(s3.w - dot(s3.xy, s3.xy), 0.0) * rip * rip;
           float wakeF = 0.0, turb = 0.0; vec2 wu = (vP - uWakeBox.xy) * uWakeBox.z + 0.5;
-          if (all(greaterThan(wu, vec2(0.004))) && all(lessThan(wu, vec2(0.996)))) { vec4 k = texture(uWake, wu); float e = 1.0 / float(textureSize(uWake, 0).x); float hx = texture(uWake, wu + vec2(e, 0.0)).r - texture(uWake, wu - vec2(e, 0.0)).r, hz = texture(uWake, wu + vec2(0.0, e)).r - texture(uWake, wu - vec2(0.0, e)).r; S += vec2(hx, hz) / (2.0 * e / uWakeBox.z); wakeF = k.b; turb = k.a; S *= 1.0 - 0.45 * turb; }
+          if (all(greaterThan(wu, vec2(0.004))) && all(lessThan(wu, vec2(0.996)))) { vec4 k = texture(uWake, wu), k2 = texture(uWakeB, wu); S *= 1.0 - 0.5 * k2.g; S += k.yz; wakeF = k2.r; turb = k2.g; // l'eau brassée est lisse, ridée de petits remous
+            if (dist < 45.0 && turb > 0.02) { vec2 e = vec2(0.012, 0.0), rp = vP / 2.3 + s2.xy * 0.05; float r0 = texture(uFoamT, rp).b; S += (vec2(texture(uFoamT, rp + e).b, texture(uFoamT, rp + e.yx).b) - r0) * 3.2 * turb * (1.0 - 0.5 * turb) * smoothstep(45.0, 12.0, dist); } }
           if (uRain > 0.0 && dist < 60.0) { vec2 rp = vP * 3.2, id = floor(rp); float tt = fract(uTime * 1.7 + h21(id) * 7.0); vec2 c = fract(rp) - 0.5; float rr = length(c), ring = sin((rr - tt * 0.5) * 60.0) * smoothstep(0.08, 0.0, abs(rr - tt * 0.5)) * (1.0 - tt); S += c / max(rr, 0.02) * ring * 0.5 * uRain * smoothstep(60.0, 15.0, dist); }
           vec3 n = normalize(vec3(-S.x, 1.0, -S.y)); float nv = dot(n, V); if (nv < 0.03) { n = normalize(n + V * (0.03 - nv)); nv = 0.03; }
           float sig2 = 0.0009 + 2.0 * var * 0.5 + 0.0025 * w; float rough = sqrt(sig2);
           float F = 0.02 + 0.98 * pow(1.0 - nv, 5.0) / (1.0 + 11.0 * rough * smoothstep(0.35, 0.0, nv)); F = min(F, 1.0);
           vec3 R = reflect(-V, n); R.y = abs(R.y) + rough * 0.22; R = normalize(R); float lod = clamp(3.2 + log2(rough * 9.0 + 0.05) * 1.25, 0.0, 7.0);
           vec4 sk = skyLod(R, lod); vec3 refl = sk.rgb;
-          float sh = 1.0;
+          float sh = 1.0; float occ = 1.0 - 0.42 * exp(-max(edge, 0.0) * 3.2); // l'eau tout contre la coque voit moins de ciel
           #if NUM_DIR_LIGHT_SHADOWS > 0
             if (dist < 90.0) sh = getShadowMask();
           #endif
           // le bateau se reflète autour de lui
-          if (uReflectOn > 0.5 && dist < 120.0) { vec2 suv = gl_FragCoord.xy / uRes + vec2(n.x * viewMatrix[0][0] + n.z * viewMatrix[2][0], -abs(n.x * viewMatrix[0][2] + n.z * viewMatrix[2][2])) * vec2(0.16, 0.22); suv.y = 1.0 - suv.y; vec4 b = textureLod(uReflect, suv, clamp(rough * 9.0, 0.0, 3.0)); refl = mix(refl, b.rgb / max(b.a, 0.001), clamp(b.a, 0.0, 1.0)); }
+          if (uReflectOn > 0.5 && dist < 120.0) { vec2 suv = gl_FragCoord.xy / uRes + vec2(n.x * viewMatrix[0][0] + n.z * viewMatrix[2][0], -abs(n.x * viewMatrix[0][2] + n.z * viewMatrix[2][2])) * vec2(0.16, 0.22); suv.y = 1.0 - suv.y; vec4 b = textureLod(uReflect, suv, clamp(0.6 + rough * 9.0, 0.0, 3.0)); refl = mix(refl, b.rgb / max(b.a, 0.001), clamp(b.a, 0.0, 1.0)); }
           vec3 L = uSunDir; vec3 Hh = normalize(L + V); float hn = max(dot(Hh, n), 0.001), t2 = (1.0 - hn * hn) / (hn * hn); float Ds = exp(-t2 / sig2) / (3.14159 * sig2 * hn * hn * hn * hn);
           float Fh = 0.02 + 0.98 * pow(1.0 - max(dot(Hh, V), 0.0), 5.0); vec3 spec = uSunCol * 7.0 * Ds * Fh / (4.0 * max(nv, 0.08)) * step(0.0, L.y) * sh; spec = min(spec, vec3(60.0)) * sk.a;
           if (uNight > 0.05) { vec3 Hm = normalize(uMoon + V); float hm = max(dot(Hm, n), 0.001), tm = (1.0 - hm * hm) / (hm * hm); spec += vec3(0.5, 0.62, 0.9) * 0.10 * uNight * min(exp(-tm / sig2) / (3.14159 * sig2 * hm * hm * hm * hm) * 0.03 / max(nv, 0.08), 40.0); }
@@ -102,39 +115,58 @@ export class Ocean {
           vec3 K = vec3(0.36, 0.062, 0.040); float path = dep * (1.0 + 0.7 / max(V.y + 0.35, 0.35));
           vec3 bed = vec3(0.1, 0.12, 0.08); float caus = 1.0;
           if (dep < 24.0) { float posi = smoothstep(0.42, 0.60, fbm(vP / 46.0) + 0.12 * smoothstep(3.0, 9.0, dep)); bed = mix(vec3(0.50, 0.46, 0.34), vec3(0.055, 0.085, 0.050), posi * smoothstep(1.2, 3.0, dep)); }
-          if (dep < 9.0 && dist < 220.0) { float cb = 1.0 - bubbles(vP * 0.55 + n.xz * 1.9 + s2.xy * 0.8 + uTime * 0.12); caus = 1.0 + 0.4 * smoothstep(9.0, 0.6, dep) * smoothstep(220.0, 90.0, dist) * (cb * cb * cb * 1.7 - 0.6); }
+          if (dep < 9.0 && dist < 220.0) { float cb = min(texture(uFoamT, vP * 0.07 + n.xz * 0.24 + uTime * 0.011).a, texture(uFoamT, vP * 0.083 - n.zx * 0.2 - uTime * 0.013).a); caus = 1.0 + 0.55 * smoothstep(9.0, 0.6, dep) * smoothstep(220.0, 90.0, dist) * (cb * 3.4 - 0.45); }
           vec3 deep = vec3(0.0045, 0.034, 0.062); vec3 body = deep * (1.0 - exp(-K * path)) + bed * caus * exp(-K * path) * 0.42; body += vec3(0.0, 0.021, 0.022) * exp(-dep * 0.05);
           float crest = clamp(vH * 0.55 + 0.25, 0.0, 1.6) * vAmp; float back = pow(max(dot(V, -normalize(L + n * 0.35)), 0.0), 3.0);
-          vec3 sss = vec3(0.012, 0.115, 0.095) * uSunCol * crest * (back * 2.6 + 0.16 * pow(max(1.0 - nv, 0.0), 2.0)) * sh; body = body * lum + sss * 1.7 + vec3(0.03, 0.10, 0.10) * turb * lum * 0.55;
+          vec3 sss = vec3(0.012, 0.115, 0.095) * uSunCol * crest * (back * 2.6 + 0.16 * pow(max(1.0 - nv, 0.0), 2.0)) * sh; body = body * lum * occ + sss * 1.7 + vec3(0.03, 0.115, 0.112) * turb * (0.45 + 0.9 * texture(uFoamT, vP / 9.0).b) * lum * 0.62;
+          ${UNDER}
           // écume : moutons, sillage, ressac
           float cap = (s0.z * 0.75 + s1.z) * smoothstep(0.38, 0.72, w) * vAmp; float shore = dep > 2.6 ? 0.0 : smoothstep(1.5, 0.05, dep - 0.25 * sin(uTime * 0.7 + fbm(vP / 14.0) * 9.0)) * (0.35 + 0.75 * vAmp);
-          float fa = clamp(cap * 0.95 + wakeF + shore * 0.8, 0.0, 1.0); float foam = 0.0; if (fa > 0.01) { float near = smoothstep(160.0, 25.0, dist); foam = mix(fa * fa * 0.75, foamTex(vP + s1.xy * 0.8, s3.xy * 0.3 + s2.xy * 0.7, fa), near); }
-          vec3 col = mix(body, refl, F) + spec * (1.0 - foam); vec3 fc = vec3(0.86, 0.90, 0.92) * (uAmb * 0.85 + uSunCol * (0.25 + 0.75 * max(dot(n, L), 0.0)) * 1.05 * sh);
+          float fa = clamp(cap * 0.95 + wakeF + shore * 0.8, 0.0, 1.0);
+          // liseré d'écume que la coque entretient en avançant
+          float rim = 0.0; if (edge < 0.9) { float jit = texture(uFoamT, vP / 1.7).b; float sp = clamp(edgeV / 3.2, 0.0, 1.6); rim = smoothstep((0.05 + 0.42 * sp * jit) * (1.0 + 0.9 * smoothstep(0.45, 0.05, edgeS) * sp), 0.0, edge) * (0.22 + 0.62 * sp); fa = max(fa, clamp(rim * (0.55 + 0.7 * jit), 0.0, 1.0)); }
+          float foam = 0.0, relief = 0.5; if (fa > 0.01) { vec2 fp = vP + s1.xy * 0.5 + s2.xy * 0.25; foam = foamAt(fp, fa, relief); if (dist < 40.0) { vec2 ld = normalize(L.xz + 1e-4) * 0.05; relief += (relief - texture(uFoamT, (fp + ld) / 5.3).r * 0.434 - texture(uFoamT, mat2(0.78, 0.63, -0.63, 0.78) * (fp + ld) / 1.9 + 0.31).r * 0.266 - 0.15) * 1.5 * smoothstep(40.0, 15.0, dist); relief = clamp(relief, 0.0, 1.3); } foam = mix(fa * fa * 0.75, foam, smoothstep(260.0, 60.0, dist)); }
+          vec3 col = mix(body, refl, F) + spec * (1.0 - foam); vec3 fc = mix(vec3(0.50, 0.70, 0.72), vec3(0.90, 0.92, 0.92), smoothstep(0.15, 0.75, foam * (0.4 + 0.6 * fa))) * (uAmb * 0.85 + uSunCol * (0.25 + 0.75 * max(dot(n, L), 0.0)) * 1.05 * sh) * (0.70 + 0.42 * relief) * mix(1.0, occ, 0.5);
           col = mix(col, fc, foam * 0.94); o = vec4(aerial(col, vW, cameraPosition), 1.0);
         }`,
     });
-    this.mesh = new THREE.Mesh(polarGrid(), this.mat); this.mesh.frustumCulled = false; this.mesh.receiveShadow = true; this.mesh.renderOrder = 2;
+    this.mesh = new THREE.Mesh(polarGrid(light), this.mat); this.mesh.frustumCulled = false; this.mesh.receiveShadow = true; this.mesh.renderOrder = 2;
   }
 
   setSea(s: SeaState) {
     this.sea = buildSea(s); const kt = s.wind / 0.5144; const foam = Math.max(0.05, Math.min(0.72, 0.16 + kt * 0.0205));
     this.sea.forEach((c, i) => { const u = this.spectra[i].uniforms; u.uW.value = Array.from({ length: c.count }, (_, k) => new THREE.Vector4(...c.data.slice(k * 4, k * 4 + 4))); u.uO.value = Array.from(c.omega); u.uFoam.value = i === 0 ? foam + 0.1 : foam; });
   }
+  get foam(): THREE.Texture { return this.mat.uniforms.uFoamT.value; }
   shelterChanged() { this.shelterTex.needsUpdate = true; }
   update(t: number, dt: number, cam: THREE.Camera, wind: Wind) {
     const f = this.flip, g = f ^ 1; this.flip = g;
     this.spectra.forEach((m, i) => { m.uniforms.uT.value = t; m.uniforms.uDt.value = dt; m.uniforms.uPrev.value = this.rts[i][f].textures[1]; draw(this.r, m, this.rts[i][g]); (this.shared.uD.value as THREE.Texture[])[i] = this.rts[i][g].textures[0]; (this.shared.uS.value as THREE.Texture[])[i] = this.rts[i][g].textures[1]; });
     this.shared.uTime.value = t; (this.shared.uGustOff.value as THREE.Vector2).set(((wind.ox % 1500) + 1500) % 1500, ((wind.oz % 1500) + 1500) % 1500); this.shared.uGustAmp.value = wind.gust; this.mat.uniforms.uWindK.value = Math.min(wind.mean / 13, 1.5);
-    this.mesh.position.set(cam.position.x, 0, cam.position.z); this.mesh.updateMatrixWorld();
+    this.mesh.position.set(cam.position.x, 0, cam.position.z); this.aim(cam as THREE.PerspectiveCamera); this.mesh.updateMatrixWorld();
+  }
+  private v = new THREE.Vector3(); private q = new THREE.Quaternion();
+  /** Oriente la grille par pas entiers et ne garde que l'éventail visible. */
+  private aim(cam: THREE.PerspectiveCamera) {
+    const P = cam.projectionMatrix.elements, v = this.v, Q = this.q.setFromRotationMatrix(cam.matrixWorld), g = this.mesh.geometry; v.set(0, 0, -1).applyQuaternion(Q); const az = Math.atan2(v.x, v.z); let half = Math.hypot(v.x, v.z) < 0.15 ? Math.PI : 0;
+    for (const x of [-1, 1]) for (const y of [-1, 1]) { v.set(x / P[0], y / P[5], -1).applyQuaternion(Q); const d = Math.atan2(v.x, v.z) - az; half = Math.max(half, Math.abs(Math.atan2(Math.sin(d), Math.cos(d)))); }
+    v.set(0, -1, 0).applyQuaternion(Q.invert()); if (v.z < 0 && Math.abs(v.x / v.z) * P[0] < 1.15 && Math.abs(v.y / v.z) * P[5] < 1.15) half = Math.PI;
+    const st = 2 * Math.PI / SECTORS, n = Math.min(SECTORS, 2 * Math.ceil((half + 0.26) / st)); this.mesh.rotation.y = Math.round((az - n * st / 2) / st) * st; g.setDrawRange(0, CORE * SECTORS * 6 + SECTORS * 3 + n * PER_SECTOR);
   }
 }
 
 /** Grille polaire centrée sur la caméra : fine à côté, jusqu'à l'horizon. */
-function polarGrid() {
-  const A = 300, R = 210, pos = new Float32Array((A * R + 1) * 3), idx = new Uint32Array(A * (R - 1) * 6 + A * 3); pos.set([0, 0, 0], 0);
-  for (let r = 0, i = 3; r < R; r++) { const rad = 0.35 * Math.pow(60000 / 0.35, Math.pow(r / (R - 1), 1.0)); for (let a = 0; a < A; a++, i += 3) { const t = (a + (r & 1) * 0.5) / A * Math.PI * 2; pos[i] = Math.sin(t) * rad; pos[i + 2] = Math.cos(t) * rad; } }
+let SECTORS = 320, PER_SECTOR = 0; const CORE = 26;
+function polarGrid(light: boolean) {
+  SECTORS = light ? 240 : 320; const fin = light ? 1.35 : 1;
+  // pas radial : large sous les pieds, 3 % de la distance là où passe la coque, puis de plus en plus lâche
+  const radii = [0.35]; for (let r = 0.35; r < 60000;) { const g = r < 2.2 ? 0.13 : r < 34 ? 0.032 * fin : r < 160 ? 0.05 * fin : r < 3000 ? 0.085 : 0.3; radii.push(r *= 1 + g); }
+  const A = SECTORS, R = radii.length, pos = new Float32Array((A * R + 1) * 3), idx = new Uint32Array(A * (R - 1) * 6 + A * 3); pos.set([0, 0, 0], 0);
+  for (let r = 0, i = 3; r < R; r++) { const rad = radii[r]; for (let a = 0; a < A; a++, i += 3) { const t = (a + (r & 1) * 0.5) / A * Math.PI * 2; pos[i] = Math.sin(t) * rad; pos[i + 2] = Math.cos(t) * rad; } }
   let k = 0; for (let a = 0; a < A; a++) { idx[k++] = 0; idx[k++] = 1 + a; idx[k++] = 1 + (a + 1) % A; }
-  for (let r = 0; r < R - 1; r++) for (let a = 0; a < A; a++) { const p = 1 + r * A + a, q = 1 + r * A + (a + 1) % A, s = p + A, t = q + A; if (r & 1) { idx.set([p, s, t, p, t, q], k); } else { idx.set([p, s, q, q, s, t], k); } k += 6; }
+  // le cœur, tout autour des pieds, puis le reste rangé par secteur
+  PER_SECTOR = (R - 1 - CORE) * 6; const quad = (r: number, a: number) => { const p = 1 + r * A + a, q = 1 + r * A + (a + 1) % A, s = p + A, t = q + A; if (r & 1) { idx.set([p, s, t, p, t, q], k); } else { idx.set([p, s, q, q, s, t], k); } k += 6; };
+  for (let r = 0; r < CORE; r++) for (let a = 0; a < A; a++) quad(r, a); for (let a = 0; a < A; a++) for (let r = CORE; r < R - 1; r++) quad(r, a);
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1)); return g;
 }
 /** Profondeur sur 60 m, un octet, 11 m par point. */

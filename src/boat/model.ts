@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Boat } from '../sim/boat.ts';
 import { clamp, DEG, ease, KT, lerp, smooth } from '../sim/math.ts';
 import { Sailor, type Look } from './crew.ts';
+import { WET_PARS } from '../world/wet.ts';
 import { between, BOOM_L, BOOM_Y, BOW, deckGeometry, DECK_TOP, foilGeometry, hullGeometry, LEN, MAST_Z, Mesher, Rope, sheerHalf, sheerY, sOf, tube } from './shape.ts';
 import { at, cabW, fittings, roof, plain, winch as winchGear, type Fine } from './fittings.ts';
 import { bowTexture, flagTexture, ropeTexture, sailTexture, sternTexture, teakTexture } from './textures.ts';
@@ -21,6 +22,7 @@ function shade(m: THREE.MeshStandardMaterial, grip = false) { // l'intérieur, s
   }; return m;
 }
 /** Matériaux et géométries fixes, partagés par tous les bateaux. */
+export const hullShape = () => getKit().geo.hull;
 function getKit(): Kit {
   if (kit) return kit; const S = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
   const deck = deckGeometry(), steel: THREE.BufferGeometry[] = [], alu: THREE.BufferGeometry[] = [], dark: THREE.BufferGeometry[] = [], glass: THREE.BufferGeometry[] = [], wire: THREE.BufferGeometry[] = [], wood: THREE.BufferGeometry[] = [], gel: THREE.BufferGeometry[] = [deck.gel], yellow: THREE.BufferGeometry[] = [];
@@ -59,16 +61,26 @@ function getKit(): Kit {
 }
 
 const NU = 16, NV = 24;
+/** Profil de voile le long de la corde : creux, amplitude du faseyement, poche au guindant. */
+const PROF = Array.from({ length: NU + 1 }, (_, i) => { const u = i / NU; return 3.05 * Math.pow(u, 0.72) * Math.pow(1 - u, 1.02) * 0.82; }), FLAP = Array.from({ length: NU + 1 }, (_, i) => Math.pow(i / NU, 0.8)), LUFF = Array.from({ length: NU + 1 }, (_, i) => Math.exp(-i / NU * 7) * i / NU * 9);
 /** Voile recalculée à chaque image : creux, vrillage, faseyement, ris et enroulement. */
 class Sail {
   readonly mesh: THREE.Mesh; private pos: THREE.BufferAttribute; private uvs: THREE.BufferAttribute; belly = 0; private kind: 'main' | 'jib';
   readonly clew = V(0, 0, 0); readonly head = V(0, 0, 0); private tmp = V(0, 0, 0);
   constructor(kind: 'main' | 'jib', mat: THREE.Material) {
     this.kind = kind; const g = new THREE.BufferGeometry(), n = (NU + 1) * (NV + 1); this.pos = new THREE.BufferAttribute(new Float32Array(n * 3), 3); this.uvs = new THREE.BufferAttribute(new Float32Array(n * 2), 2); g.setAttribute('position', this.pos); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute('uv', this.uvs);
-    const idx: number[] = []; for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) { const a = j * (NU + 1) + i, b = a + 1, c = a + NU + 1, d = c + 1; idx.push(a, b, d, a, d, c); } g.setIndex(idx); this.mesh = new THREE.Mesh(g, mat); this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false;
+    const idx: number[] = []; for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) { const a = j * (NU + 1) + i, b = a + 1, c = a + NU + 1, d = c + 1; idx.push(a, b, d, a, d, c); } g.setIndex(idx); this.mesh = new THREE.Mesh(g, mat); this.mesh.castShadow = this.mesh.receiveShadow = true; g.boundingSphere = new THREE.Sphere(V(0, 6.5, -1), 9);
   }
   /** Point de la voile : u du guindant à la chute, v du point d'amure à la drisse. */
   point(u: number, v: number, o: THREE.Vector3) { const a = clamp(u, 0, 1) * NU, b = clamp(v, 0, 1) * NV, i = Math.min(NU - 1, a | 0), j = Math.min(NV - 1, b | 0), k = (q: number, w: number) => this.tmp.fromBufferAttribute(this.pos, w * (NU + 1) + q), f = a - i, g = b - j; o.set(0, 0, 0); o.addScaledVector(k(i, j), (1 - f) * (1 - g)); o.addScaledVector(k(i + 1, j), f * (1 - g)); o.addScaledVector(k(i, j + 1), (1 - f) * g); return o.addScaledVector(k(i + 1, j + 1), f * g); }
+  /** Normales par différences sur la grille, bien moins coûteuses que la méthode générale. */
+  private normals(P: Float32Array) {
+    const A = this.mesh.geometry.getAttribute('normal') as THREE.BufferAttribute, N = A.array as Float32Array, W = (NU + 1) * 3;
+    for (let j = 0, k = 0; j <= NV; j++) for (let i = 0; i <= NU; i++, k += 3) {
+      const a = i ? k - 3 : k, b = i < NU ? k + 3 : k, c = j ? k - W : k, d = j < NV ? k + W : k, ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[d] - P[c], vy = P[d + 1] - P[c + 1], vz = P[d + 2] - P[c + 2], x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, l = Math.sqrt(x * x + y * y + z * z);
+      if (l > 1e-9) { N[k] = x / l; N[k + 1] = y / l; N[k + 2] = z / l; } else if (j) N.copyWithin(k, k - W, k - W + 3);
+    } A.needsUpdate = true;
+  }
   update(dt: number, t: number, angle: number, aoa: number, luff: number, aws: number, ease01: number, reefScale: number, furl: number, hoist: number) {
     const want = clamp(aoa / (9 * DEG), -1, 1) * (1 - luff * 0.75); this.belly = ease(this.belly, want, 7, dt); const B = this.belly, P = this.pos.array as Float32Array, W = this.uvs.array as Float32Array, main = this.kind === 'main';
     const depth = (main ? 0.105 : 0.125) + 0.05 * ease01, twist = B * (main ? 5 + 13 * ease01 : 6 + 15 * ease01) * DEG, f = 7 + aws * 0.75, amp = luff * clamp(aws / 9, 0.05, 1) * (main ? 0.055 : 0.07);
@@ -77,15 +89,15 @@ class Sail {
       const v = j / NV, w = main ? 1 - (1 - v) * reefScale : v; let lx = 0, ly: number, lz: number, c: number;
       if (main) { ly = BOOM_Y + 0.12 + Lf * v; lz = MAST_Z + 0.1; c = BOOM_L * 0.97 * (Math.pow(Math.max(1 - w, 0), 0.86) * 0.96 + 0.04) + 0.12 * w; }
       else { ly = lerp(1.62, DECK_TOP - 0.75, v); lz = lerp(-4.5, MAST_Z - 0.18, v * 0.985); c = 4.75 * Math.max(0, 1 - v - furl) * (1 + 0.03 * Math.sin(Math.PI * v)); }
-      const a = angle + twist * (main ? v : v * 0.9), sa = Math.sin(a), ca = Math.cos(a);
+      const row = B * depth * c * (0.55 + 0.45 * Math.min(1, 3 * v + 0.35)), pouch = B * luff * (1 - luff) * 1.6 * depth * c, shake = amp > 1e-4; const a = angle + twist * (main ? v : v * 0.9), sa = Math.sin(a), ca = Math.cos(a);
       for (let i = 0; i <= NU; i++, k++) {
-        const u = i / NU, prof = 3.05 * Math.pow(u, 0.72) * Math.pow(1 - u, 1.02) * 0.82; let off = B * depth * c * prof * (0.55 + 0.45 * Math.min(1, 3 * v + 0.35));
-        off += amp * c * Math.pow(u, 0.8) * (Math.sin(7.5 * u - t * f + v * 4.0) + 0.5 * Math.sin(13 * u - t * f * 1.7 + v * 9)) - B * luff * (1 - luff) * 1.6 * depth * c * Math.exp(-u * 7) * u * 9;
+        const u = i / NU; let off = row * PROF[i] - pouch * LUFF[i];
+        if (shake) off += amp * c * FLAP[i] * (Math.sin(7.5 * u - t * f + v * 4.0) + 0.5 * Math.sin(13 * u - t * f * 1.7 + v * 9));
         const drop = main ? 0 : -0.28 * u * (1 - v) + 0.5 * u * (1 - v) * (1 - v), foot = main ? 0 : -0.16 * Math.sin(Math.PI * u) * Math.max(0, 1 - v * 6);
         P[k * 3] = lx + sa * c * u + ca * off; P[k * 3 + 1] = ly + drop + foot; P[k * 3 + 2] = lz + ca * c * u - sa * off; W[k * 2] = main ? u : 1 - (1 - u) * (1 - furl); W[k * 2 + 1] = w;
       }
     }
-    this.pos.needsUpdate = this.uvs.needsUpdate = true; this.mesh.geometry.computeVertexNormals(); this.clew.fromArray(P, NU * 3); this.head.fromArray(P, NV * (NU + 1) * 3); this.mesh.visible = (main ? hoist > 0.06 : furl < 0.96);
+    this.normals(P); this.pos.needsUpdate = this.uvs.needsUpdate = true; this.clew.fromArray(P, NU * 3); this.head.fromArray(P, NV * (NU + 1) * 3); this.mesh.visible = (main ? hoist > 0.06 : furl < 0.96);
   }
 }
 
@@ -98,6 +110,12 @@ class Ribbons {
   done() { this.mesh.geometry.getAttribute('position').needsUpdate = true; }
 }
 
+let lumpG: THREE.BufferGeometry | null = null, lumpM: THREE.MeshStandardMaterial | null = null;
+/** Pont, accastillage et gréement fondus en une seule pièce teintée, pour les bateaux éloignés. */
+function lumped(k: Kit) {
+  if (lumpG) return lumpG; const g = k.geo, L: [THREE.BufferGeometry, number][] = [[g.teak, 0xa07c52], [g.gel, 0xeee9dd], [g.steel, 0xb4babd], [g.alu, 0xb0b5b8], [g.dark, 0x15181b], [g.glass, 0x10181c], [g.wire, 0x8a9296], [g.wood, 0x8a4b22], [g.yellow, 0xf2b01e], [g.keel, 0x1d2226], [g.bulb, 0x1d2226], [g.lid, 0x15181b]];
+  return lumpG = mergeGeometries(L.map(([a, h]) => { const q = plain(a.clone()), n = q.getAttribute('position').count, c = new THREE.Color(h), C = new Float32Array(n * 3); for (let i = 0; i < n; i++) C.set([c.r, c.g, c.b], i * 3); q.setAttribute('color', new THREE.BufferAttribute(C, 3)); return q; }))!;
+}
 export interface Livery { hull: string; stripe: string; accent: string; crew: Look[] }
 export const LIVERY: Livery = { hull: '#12303f', stripe: '#f1e7d2', accent: '#e4492a', crew: [
   { jacket: '#d8412a', trim: '#22333e', trousers: '#1d2b35', hat: '#f3ead6', hair: '#3a2418', skin: '#c98f6c' }, { jacket: '#e9b13a', trim: '#1d2b35', trousers: '#1d2b35', hat: '#12303f', hair: '#1e1512', skin: '#8f5a3c' }] };
@@ -106,14 +124,19 @@ export class BoatModel {
   readonly group = new THREE.Group(); readonly body = new THREE.Group(); readonly main: Sail; readonly jib: Sail; readonly inverse = new THREE.Matrix4(); readonly skipper: Sailor; readonly mate: Sailor;
   private boom = new THREE.Group(); private roll: THREE.Mesh; private furlRoll: THREE.Mesh; private tiller = new THREE.Group(); private windex = new THREE.Group(); private rudder: THREE.Mesh; private ropes: Record<string, Rope> = {}; private rib: Ribbons; private flag: THREE.Mesh; private flagBase: Float32Array; private side = 1; private mateSide = -1; private t = Math.random() * 50;
   private card: THREE.Mesh; private dial: { c: HTMLCanvasElement; tex: THREE.CanvasTexture; next: number } | null = null; readonly lights = new THREE.Group(); private a = V(0, 0, 0); private b = V(0, 0, 0); private c = V(0, 0, 0); private f = V(0, 0, 0); hailed = 0;
-  constructor(liv: Livery = LIVERY, readonly player = true, shadows = true) {
+  constructor(liv: Livery = LIVERY, readonly player = true, shadows = true, wet: Record<string, THREE.IUniform> | null = null) {
     const k = getKit(), g = k.geo, body = this.body; this.group.rotation.order = 'YXZ'; this.group.add(body); const add = (geo: THREE.BufferGeometry, m: THREE.Material, p: THREE.Object3D = body) => { const x = new THREE.Mesh(geo, m); x.castShadow = x.receiveShadow = true; p.add(x); return x; };
     const hull = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.22, clearcoat: 0.7, clearcoatRoughness: 0.08, side: THREE.DoubleSide }); const cols = [liv.hull, liv.stripe, liv.accent].map(c => new THREE.Color(c));
     hull.onBeforeCompile = s => { s.uniforms.cH = { value: cols[0] }; s.uniforms.cS = { value: cols[1] }; s.uniforms.cA = { value: cols[2] }; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vL; uniform vec3 cH, cS, cA;').replace('#include <color_fragment>', 'float w = fwidth(vL.y) + 0.001; vec3 hc = mix(cA * 0.62, cS, smoothstep(0.075, 0.075 + w, vL.y)); hc = mix(hc, cH, smoothstep(0.135, 0.135 + w, vL.y)); float sh = 1.34 - 0.32 * smoothstep(0.0, 0.8, (vL.z + 4.75) / 9.3); hc = mix(hc, cS, smoothstep(w, 0.0, abs(vL.y - sh + 0.14) - 0.014)); diffuseColor.rgb = hc;').replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.05, roughnessFactor, smoothstep(0.1, 0.55, vL.y)); if (vL.y < 0.075) roughnessFactor = 0.42;'); };
+    if (wet) { // eau qui ruisselle, liseré d'écume et reflets dansants
+      const dry = hull.onBeforeCompile; hull.customProgramCacheKey = () => 'coque-mouillee'; hull.onBeforeCompile = (s, r) => { dry(s, r); Object.assign(s.uniforms, wet); s.vertexShader = s.vertexShader.replace('varying vec3 vL;', 'varying vec3 vL; varying vec3 vNW, vNL;').replace('vL = position;', 'vL = position; vNL = normal; vNW = mat3(modelMatrix) * normal;');
+        s.fragmentShader = s.fragmentShader.replace('varying vec3 vL;', `varying vec3 vL; varying vec3 vNW, vNL; ${WET_PARS}`).replace('diffuseColor.rgb = hc;', 'wetHull(vL, normalize(vNL), normalize(vNW), hc); diffuseColor.rgb = hc;').replace('if (vL.y < 0.075) roughnessFactor = 0.42;', 'if (vL.y < 0.075) roughnessFactor = 0.42; roughnessFactor = mix(mix(roughnessFactor, 0.06, gFilm), 0.95, gFoam);').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += gCaus * (diffuseColor.rgb + 0.035);'); };
+    }
     add(g.hull, hull); add(g.teak, k.teak); add(g.gel, k.gel); add(g.steel, k.steel); add(g.alu, k.alu); add(g.dark, k.dark); add(g.glass, k.glass); add(g.wire, k.wire).receiveShadow = false; add(g.wood, k.wood); add(g.yellow, k.yellow); add(g.keel, k.bottom); add(g.bulb, k.bottom); if (player) {
-      const F = fine ??= fittings(), lit = (geo: THREE.BufferGeometry, m: THREE.Material, p?: THREE.Object3D) => { const x = add(geo, m, p); x.layers.set(1); x.castShadow = shadows; return x; }; lit(F.steel, k.steel); lit(F.alu, k.alu); lit(F.dark, k.dark); lit(F.gel, k.gel); lit(F.wood, k.wood); lit(F.ropeA, k.ropeA); lit(F.ropeB, k.ropeB); lit(F.ropeC, k.ropeC); lit(F.cloth, k.cloth); lit(F.paint, k.paint); lit(F.glass, k.glass); lit(F.glow, k.glow).castShadow = false; lit(F.boomSteel, k.steel, this.boom).castShadow = false; lit(F.boomDark, k.dark, this.boom); lit(F.boomRope, k.ropeB, this.boom); lit(F.bag, k.cloth, this.boom);
+      const F = fine ??= fittings(), lit = (geo: THREE.BufferGeometry, m: THREE.Material, p?: THREE.Object3D) => { const x = add(geo, m, p); x.layers.set(1); x.castShadow = shadows; return x; }; lit(F.steel, k.steel); lit(F.alu, k.alu); lit(F.dark, k.dark); lit(F.gel, k.gel); lit(F.wood, k.wood); lit(F.ropeA, k.ropeA); lit(F.ropeB, k.ropeB); lit(F.ropeC, k.ropeC); lit(F.cloth, k.cloth); lit(F.paint, k.paint); lit(F.glass, k.glass); lit(F.glow, k.glow).castShadow = false; lit(F.boomSteel, k.steel, this.boom).castShadow = false; lit(F.boomDark, k.dark, this.boom); lit(F.boomRope, k.ropeB, this.boom); lit(F.bag, k.cloth, this.boom); this.group.traverse(o => { if (o.layers.mask === 2 && o.castShadow && ![F.bag, F.cloth].includes((o as THREE.Mesh).geometry)) this.tiny.push(o); });
       const decal = (map: THREE.Texture) => new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.4, polygonOffset: true, polygonOffsetFactor: -2 }); lit(F.decalStern, decal(sternTexture())).castShadow = false; lit(F.decalBow, decal(bowTexture(liv.accent, liv.stripe))).castShadow = false;
     } else add(g.lid, k.dark);
+    if (!player) { this.fixed = body.children.filter(o => (o as THREE.Mesh).geometry !== g.hull); this.lump = add(lumped(k), lumpM ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.1 })); this.lump.layers.set(31); }
     this.rudder = add(g.rudder, k.bottom); this.rudder.position.z = 3.95;
     // bôme
     this.boom.position.set(0, BOOM_Y, MAST_Z + 0.1); const bg = at(new THREE.CylinderGeometry(0.062, 0.062, BOOM_L, 14), 0, 0, BOOM_L / 2, Math.PI / 2); add(bg, k.alu, this.boom); const cloth = this.sailMat('main', liv); const jcloth = this.sailMat('jib', liv);
@@ -132,14 +155,22 @@ export class BoatModel {
     const ct = new THREE.CanvasTexture(cc); ct.colorSpace = THREE.SRGBColorSpace; this.card = new THREE.Mesh(new THREE.CircleGeometry(0.092, 40), new THREE.MeshStandardMaterial({ map: ct, roughness: 0.25, emissiveMap: ct, emissive: 0xffffff, emissiveIntensity: 0.12 })); this.card.position.set(-0.62, 1.27, 1.068); body.add(this.card); const lub = new THREE.Mesh(new THREE.PlaneGeometry(0.006, 0.05), new THREE.MeshBasicMaterial({ color: 0xff5a36 })); lub.position.set(-0.62, 1.34, 1.071); body.add(lub);
     if (player) { const dc = document.createElement('canvas'); dc.width = 768; dc.height = 240; const tex = new THREE.CanvasTexture(dc); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; this.dial = { c: dc, tex, next: 0 }; const m = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.18), new THREE.MeshStandardMaterial({ color: 0x111111, map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.55, roughness: 0.3 })); m.position.set(0.63, 1.27, 1.053); body.add(m); }
     const lamp = (x: number, y: number, z: number, h: number, s = 0.035) => { const m = new THREE.Mesh(new THREE.SphereGeometry(s, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(h).multiplyScalar(9) })); m.position.set(x, y, z); this.lights.add(m); }; lamp(-0.13, 1.95, -4.62, 0xff1a0a); lamp(0.13, 1.95, -4.62, 0x0aff5a); lamp(0, 1.55, 4.56, 0xfff2d8); lamp(0, DECK_TOP + 0.12, MAST_Z + 0.1, 0xfff2d8, 0.03); body.add(this.lights); this.lights.visible = false;
+    const moving = new Set<THREE.Object3D>([this.rudder, this.furlRoll, this.flag, this.card, this.main.mesh, this.jib.mesh]); for (const o of body.children) if ((o as THREE.Mesh).isMesh && !moving.has(o)) { o.updateMatrix(); o.matrixAutoUpdate = false; }
+    if (!player) { const keep = (o?: THREE.Object3D) => { if (o) o.traverse(q => { if ((q as THREE.Mesh).isMesh) this.small.push(q); }); }; keep(this.rib.mesh); keep(this.windex); keep(this.tiller); keep(this.card); keep(lub); Object.values(this.ropes).forEach(R => keep(R.mesh)); for (const s of [this.skipper, this.mate]) s.tips.forEach(keep); }
   }
   private sailMat(kind: 'main' | 'jib', liv: Livery) {
     const m = new THREE.MeshStandardMaterial({ map: sailTexture(kind, liv.accent), side: THREE.DoubleSide, roughness: 0.78, envMapIntensity: 1.35 });
     m.onBeforeCompile = s => { if (kind === 'main') s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', 'vec2 nu = vMapUv; if (!gl_FrontFacing && nu.y > 0.436 && nu.y < 0.5 && nu.x > 0.15 && nu.x < 0.709) nu.x = 0.8594 - nu.x; diffuseColor *= textureGrad(map, nu, dFdx(vMapUv), dFdy(vMapUv));'); /* le numéro se lit des deux côtés */ s.fragmentShader = s.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n#if NUM_DIR_LIGHTS > 0\n reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.93, 0.80) * directionalLights[0].color * (0.17 * max(dot(-normal, directionalLights[0].direction), 0.0) + 0.012);\n#endif'); }; return m;
   }
-  /** Place et anime le modèle d'après la simulation. */
-  update(b: Boat, dt: number, night: number, firstPerson = false) {
-    this.t += dt; const t = this.t, G = this.group; G.position.set(b.x, b.y, b.z); G.rotation.set(b.pitch, -b.heading, -b.heel); G.updateMatrixWorld(true); this.inverse.copy(G.matrixWorld).invert(); this.lights.visible = night > 0.15;
+  private tiny: THREE.Object3D[] = []; private tinyOn = true;
+  /** Ombres de la petite accastillage : utiles de près seulement. */
+  tinyShadows(on: boolean) { if (on !== this.tinyOn) { this.tinyOn = on; for (const o of this.tiny) o.castShadow = on; } }
+  private late = 0; private turn = 9; private small: THREE.Object3D[] = []; private fixed: THREE.Object3D[] = []; private lump: THREE.Mesh | null = null; private far = false;
+  /** Loin, on range ce qui ne fait même plus un point à l'écran. */
+  detail(far: boolean) { if (far === this.far) return; this.far = far; for (const o of [...this.small, ...this.fixed]) o.layers.set(far ? 31 : 0); this.lump?.layers.set(far ? 0 : 31); }
+  /** Place et anime le modèle d'après la simulation ; `every` : une image sur combien pour voiles, bouts et équipage. */
+  update(b: Boat, dt: number, night: number, firstPerson = false, every = 1) {
+    const G = this.group; G.position.set(b.x, b.y, b.z); G.rotation.set(b.pitch, -b.heading, -b.heel); this.lights.visible = night > 0.15; this.late += dt; if (++this.turn < every) { G.updateMatrixWorld(true); this.inverse.copy(G.matrixWorld).invert(); return; } dt = this.late; this.late = this.turn = 0; this.t += dt; const t = this.t; G.updateMatrixWorld(true); this.inverse.copy(G.matrixWorld).invert();
     this.rudder.rotation.y = this.tiller.rotation.y = b.rudder; this.boom.rotation.y = b.boom; const rs = [1, 0.8, 0.63][b.reef]; this.roll.scale.setScalar(1); this.roll.scale.x = this.roll.scale.y = b.hoisted < 0.95 ? 1.5 - 0.7 * b.hoisted : [0.45, 0.85, 1.15][b.reef];
     this.reefNow = ease(this.reefNow, rs, 1.6, dt); this.furlNow = ease(this.furlNow, b.furl + (1 - b.jibOut), 1.8, dt);
     this.main.update(dt, t, b.boom, b.mainAoA, b.mainLuff, b.aws, b.mainSheet, this.reefNow, 0, b.hoisted); this.jib.update(dt, t + 3, b.jibAngle, b.jibAoA, b.jibLuff, b.aws, b.jibSheet, 1, clamp(this.furlNow, 0, 1), 1);

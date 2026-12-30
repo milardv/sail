@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Boat, type Env } from '../src/sim/boat.ts';
 import { headingFor, Pilot } from '../src/sim/pilot.ts';
-import { buildSea, sampleSea, significantHeight } from '../src/sim/waves.ts';
+import { buildSea, CHINE, hullSea, sampleHull, sampleSea, significantHeight, stationX } from '../src/sim/waves.ts';
 import { DEG, KT, rng, wrap } from '../src/sim/math.ts';
 
 const flat = (kt: number, twd = 0): Env => ({
@@ -50,7 +50,15 @@ test('trop de toile : départ au lof', () => {
 test('mer : hauteur réaliste et bateau stable', () => {
   for (const [w, f] of [[4, 10], [8, 30], [14, 40]]) { const s = buildSea({ wind: w, windDir: 5.5, fetch: f, swellHeight: 0.4, swellPeriod: 6, swellDir: 4 }); console.log(`vent ${w} m/s, fetch ${f} km : Hs ${significantHeight(s).toFixed(2)} m`); }
   const sea = buildSea({ wind: 11, windDir: 0, fetch: 40, swellHeight: 0.4, swellPeriod: 6, swellDir: 4 }); let t = 0;
-  const e: Env = { ...flat(21), sea: (x, z, o) => { sampleSea(sea, x, z, t, 1, o); } }, b = new Boat(rng(2)), p = new Pilot(), h = headingFor(0, 48); b.heading = h; b.u = 2; p.reef(b, 21); let pm = 0, st = performance.now();
+  const e: Env = { ...flat(21), sea: (x, z, o) => { sampleSea(sea, x, z, t, 1, o); }, hull: (x, z, fx, fz, o) => { sampleHull(sea, x, z, fx, fz, t, 1, o); } }, b = new Boat(rng(2)), p = new Pilot(), h = headingFor(0, 48); b.heading = h; b.u = 2; p.reef(b, 21); let pm = 0, st = performance.now();
   run(b, e, 60, dt => { t += dt; p.steer(b, h, dt); p.trim(b, dt); pm = Math.max(pm, Math.abs(b.pitch)); });
   console.log(`dans la mer : ${(b.u / KT).toFixed(1)} nds, tangage max ${(pm / DEG).toFixed(0)}°, chocs ${b.events.filter(x => x.type === 'slam').length}, coût ${((performance.now() - st) / 5400).toFixed(3)} ms/pas`); assert.ok(b.u / KT > 3.5); assert.ok(pm / DEG < 25);
+});
+test('la carène lit la même mer que le reste du jeu', () => {
+  const sea = buildSea({ wind: 11, windDir: 0, fetch: 40, swellHeight: 0.4, swellPeriod: 6, swellDir: 4 }), o = { h: 0, sx: 0, sz: 0, vx: 0, vy: 0, vz: 0 }, H = hullSea(); let e2 = 0, h2 = 0, n = 0;
+  for (let k = 0; k < 60; k++) { const x = k * 7.3, z = k * -4.1, a = k * 0.7, f = [Math.sin(a), -Math.cos(a)], t = k * 1.9; sampleHull(sea, x, z, f[0], f[1], t, 1, H); for (let i = 0; i < 13; i++) { const q = i - 7, d = stationX(i < 7 ? i : 1 + (q >> 1) * 2), l = i < 7 ? 0 : q & 1 ? -CHINE : CHINE; sampleSea(sea, x + f[0] * d - f[1] * l, z + f[1] * d + f[0] * l, t, 1, o, 3); e2 += (o.h - H.h[i]) ** 2; h2 += o.h ** 2; n++; } }
+  console.log(`écart ${(Math.sqrt(e2 / n) * 100).toFixed(1)} cm pour une mer de ${(Math.sqrt(h2 / n) * 100).toFixed(0)} cm`); assert.ok(e2 / h2 < 0.02);
+});
+test('la coque suit la houle et retrouve son assiette', () => {
+  const e = flat(0), b = new Boat(rng(1)); b.y = 0.4; b.pitch = 0.12; run(b, e, 4, () => {}); assert.ok(Math.abs(b.y) < 0.02 && Math.abs(b.pitch) < 0.01, `y ${b.y}, tangage ${b.pitch}`); run(b, e, 6, () => { assert.ok(Math.abs(b.y) < 0.02); });
 });

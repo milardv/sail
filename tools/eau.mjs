@@ -1,0 +1,6 @@
+// Rencontre de l'eau et de la coque, caméra droite accrochée au bateau (x > 0 : sous le vent) : node tools/eau.mjs [météo] [vues...]   (raw/shots/e-<météo>-<vue>.png)
+import { spawnSync } from 'node:child_process';
+const VUES = { etrave: [3.6, 1.5, -7.2, 0.4, 0.5, -3.6], joue: [3.4, 1.3, -2.4, 0.6, 0.35, -3.6], flanc: [6.5, 2.0, 0.5, 0.8, 0.4, -0.5], vent: [-4.6, 1.5, -5.0, 0, 0.5, -2.2], poupe: [2.6, 1.7, 7.6, 0, 0.2, 3.6], sillage: [1.0, 6.5, 3.0, 0.5, 0, 12.0], dessus: [6.0, 13.0, 1.0, 0.5, 0, -0.5], arriere: [4.5, 3.2, 13.0, 0, 0.8, 0], ras: [9.0, 0.9, -9.0, 0, 1.6, -1.0], haut: [14, 34, 34, 0, 0, 14], livet: [0.9, 2.1, 1.4, 1.7, 0.3, -3.4] };
+const [meteo = 'thermique', ...v] = process.argv.slice(2), noms = v.length ? v : Object.keys(VUES);
+const js = n => `{const [a,b,c,d,e,f]=${JSON.stringify(VUES[n])};game.camera=function(){const q=this.boat,s=Math.sin(q.heading),k=Math.cos(q.heading),l=q.awa>=0?-1:1,C=this.cam,P=(x,y,z)=>[q.x+k*x*l-s*z,q.y*.7+y,q.z+s*x*l+k*z];C.position.set(...P(a,b,c));C.up.set(0,1,0);C.fov=52;C.near=.05;C.updateProjectionMatrix();C.lookAt(...P(d,e,f))}}0`;
+spawnSync('node', ['tools/shots.mjs', ...noms.map((n, i) => `e-${meteo}-${n}|${i ? '=' : `dev&go=free:sud:${meteo}`}|${i ? '' : "document.querySelector('#ui').style.opacity=0;game.fixedScale=1;"}${js(n)}|${i ? 500 : 5000}`)], { stdio: 'inherit' });

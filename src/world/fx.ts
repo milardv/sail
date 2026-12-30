@@ -1,19 +1,7 @@
 import * as THREE from 'three';
 import type { Mark } from '../sim/world.ts';
-import { clamp, DEG } from '../sim/math.ts';
+import { DEG } from '../sim/math.ts';
 import type { Sky } from './sky.ts';
-
-/** Embruns : particules éclairées par le ciel. */
-export class Spray {
-  readonly mesh: THREE.Points; private n = 1400; private p: Float32Array; private v: Float32Array; private a: Float32Array; private life: Float32Array; private i = 0; private mat: THREE.ShaderMaterial;
-  constructor(sky: Sky) {
-    this.p = new Float32Array(this.n * 3).fill(-999); this.v = new Float32Array(this.n * 3); this.a = new Float32Array(this.n * 2); this.life = new Float32Array(this.n); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(this.p, 3)); g.setAttribute('fx', new THREE.BufferAttribute(this.a, 2));
-    this.mat = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, transparent: true, depthWrite: false, uniforms: { uS: { value: sky.sunColor }, uA: { value: sky.ambient }, uH: { value: 800 } }, vertexShader: `in vec2 fx; out float vA; out float vR; uniform float uH; void main(){ vA = fx.x; vR = fract(position.x * 7.0 + position.z * 3.0); vec4 m = viewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * m; gl_PointSize = clamp(fx.y * uH / max(-m.z, 0.3), 1.0, 90.0); }`, fragmentShader: `precision highp float; in float vA; in float vR; out vec4 o; uniform vec3 uS, uA; void main(){ vec2 q = gl_PointCoord - 0.5; float r = length(q); float a = smoothstep(0.5, 0.05, r) * vA; if (a < 0.01) discard; o = vec4(vec3(0.92, 0.96, 1.0) * (uA * 0.95 + uS * 0.85), a); }` });
-    this.mesh = new THREE.Points(g, this.mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = 4;
-  }
-  emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, life: number) { const i = this.i = (this.i + 1) % this.n; this.p.set([x, y, z], i * 3); this.v.set([vx, vy, vz], i * 3); this.life[i] = life; this.a[i * 2] = 0.5; this.a[i * 2 + 1] = size; }
-  update(dt: number, wx: number, wz: number, h: number) { this.mat.uniforms.uH.value = h; for (let i = 0; i < this.n; i++) { if (this.life[i] <= 0) continue; const k = i * 3, L = this.life[i] -= dt, d = Math.exp(-dt * 1.7); this.v[k] = wx * 0.55 + (this.v[k] - wx * 0.55) * d; this.v[k + 2] = wz * 0.55 + (this.v[k + 2] - wz * 0.55) * d; this.v[k + 1] -= 8.2 * dt; this.p[k] += this.v[k] * dt; this.p[k + 1] += this.v[k + 1] * dt; this.p[k + 2] += this.v[k + 2] * dt; this.a[i * 2] = clamp(L * 1.1, 0, 0.55); this.a[i * 2 + 1] *= 1 + dt * 0.9; if (L <= 0 || this.p[k + 1] < -1.2) { this.life[i] = 0; this.p[k + 1] = -999; } } this.mesh.geometry.getAttribute('position').needsUpdate = this.mesh.geometry.getAttribute('fx').needsUpdate = true; }
-}
 
 /** Pluie : traits accrochés à la caméra. */
 export class Rain {
@@ -42,16 +30,16 @@ export function markMesh(kind: 'port' | 'starboard' | Cardinal | 'danger' | 'spe
 interface Lamp { s: THREE.Sprite; period: number; n: number; long: boolean; phase: number; size: number }
 /** Balisage réel de la rade, feux compris. */
 export class Marks {
-  readonly group = new THREE.Group(); private lamps: Lamp[] = []; readonly floats: { g: THREE.Object3D; x: number; z: number }[] = [];
+  readonly group = new THREE.Group(); private lamps: Lamp[] = []; readonly floats: { g: THREE.Object3D; x: number; z: number }[] = []; private near: { g: THREE.Object3D; x: number; z: number }[] = []; private n = 0;
   constructor(list: Mark[], private depth: (x: number, z: number) => number) {
     const c = document.createElement('canvas'); c.width = c.height = 64; const q = c.getContext('2d')!, r = q.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, '#fff'); r.addColorStop(0.15, 'rgba(255,255,255,.75)'); r.addColorStop(0.4, 'rgba(255,255,255,.12)'); r.addColorStop(1, 'rgba(255,255,255,0)'); q.fillStyle = r; q.fillRect(0, 0, 64, 64); const tex = new THREE.CanvasTexture(c); const done: Mark[] = [];
     for (const m of list) {
       if (done.some(d => Math.hypot(d.x - m.x, d.z - m.z) < 25)) continue; done.push(m); let kind: Parameters<typeof markMesh>[0] = 'tower', h = 7.4; if (m.type === 'landmark') { kind = 'planier'; h = 55; } else if (m.type.includes('cardinal')) { kind = (m.cat as Cardinal) ?? 'north'; h = 5.8; } else if (m.type.includes('lateral')) { kind = m.cat === 'starboard' ? 'starboard' : 'port'; h = 4.6; } else if (m.type.includes('danger')) { kind = 'danger'; h = 6; } else if (m.type.includes('special')) { kind = 'special'; h = 2.5; }
       const g = markMesh(kind, m.color ?? (m.cat === 'port' ? 'red' : 'green')); g.position.set(m.x, m.y, m.z); this.group.add(g); if (this.depth(m.x, m.z) > 1.5 && kind !== 'planier') this.floats.push({ g, x: m.x, z: m.z });
-      const col = m.color === 'red' ? 0xff2a18 : m.color === 'green' ? 0x18ff70 : 0xfff0cf; const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: new THREE.Color(col).multiplyScalar(kind === 'planier' ? 16 : 6), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, sizeAttenuation: false })); s.position.set(m.x, m.y + h, m.z); const size = kind === 'planier' ? 0.024 : 0.011; this.group.add(s); this.lamps.push({ s, period: parseFloat(m.period ?? '4') || 4, n: m.light?.startsWith('Q') || m.light?.startsWith('VQ') ? 9 : 1, long: !!m.light?.match(/Iso|Oc/), phase: m.x * 0.013, size });
+      const col = m.color === 'red' ? 0xff2a18 : m.color === 'green' ? 0x18ff70 : 0xfff0cf; const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: new THREE.Color(col).multiplyScalar(kind === 'planier' ? 16 : 6), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, sizeAttenuation: false })); s.position.set(m.x, m.y + h, m.z); const size = kind === 'planier' ? 0.024 : 0.011; this.group.add(s); s.updateMatrix(); if (kind !== 'planier') this.near.push({ g, x: m.x, z: m.z }); this.lamps.push({ s, period: parseFloat(m.period ?? '4') || 4, n: m.light?.startsWith('Q') || m.light?.startsWith('VQ') ? 9 : 1, long: !!m.light?.match(/Iso|Oc/), phase: m.x * 0.013, size });
     }
   }
-  update(t: number, night: number, sea: (x: number, z: number) => number, cx: number, cz: number) { for (const l of this.lamps) { l.s.visible = night > 0.05; if (!l.s.visible) continue; const p = ((t + l.phase) % l.period) / l.period; const on = l.n > 1 ? Math.sin((t + l.phase) * 6.283) > 0.2 : l.long ? p < 0.5 : p * l.period < 0.7; const k = on ? l.size * (0.5 + 0.5 * night) : 0.0001; l.s.scale.set(k, k, 1); } for (const f of this.floats) if (Math.abs(f.x - cx) < 900 && Math.abs(f.z - cz) < 900) { f.g.position.y = sea(f.x, f.z); f.g.rotation.z = Math.sin(t * 0.9 + f.x) * 0.06; f.g.rotation.x = Math.sin(t * 0.7 + f.z) * 0.06; } }
+  update(t: number, night: number, sea: (x: number, z: number) => number, cx: number, cz: number) { if (this.n++ % 20 === 0) for (const m of this.near) m.g.visible = Math.hypot(m.x - cx, m.z - cz) < 3200; for (const l of this.lamps) { l.s.visible = night > 0.05; if (!l.s.visible) continue; const p = ((t + l.phase) % l.period) / l.period; const on = l.n > 1 ? Math.sin((t + l.phase) * 6.283) > 0.2 : l.long ? p < 0.5 : p * l.period < 0.7; const k = on ? l.size * (0.5 + 0.5 * night) : 0.0001; l.s.scale.set(k, k, 1); } for (const f of this.floats) if (Math.abs(f.x - cx) < 900 && Math.abs(f.z - cz) < 900) { f.g.position.y = sea(f.x, f.z); f.g.rotation.z = Math.sin(t * 0.9 + f.x) * 0.06; f.g.rotation.x = Math.sin(t * 0.7 + f.z) * 0.06; } }
 }
 
 /** Bouée ou naufragé posé sur l'eau, suivi par le jeu. */

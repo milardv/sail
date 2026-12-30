@@ -22,8 +22,8 @@ export class Post {
   }
   size(w: number, h: number) {
     if (w === this.w && h === this.h) return; this.w = w; this.h = h; this.main?.dispose(); this.chain.forEach(t => t.dispose());
-    this.main = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.samples, depthBuffer: true, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); this.main.depthTexture = new THREE.DepthTexture(w, h, THREE.FloatType);
-    this.chain = Array.from({ length: this.levels }, (_, i) => new THREE.WebGLRenderTarget(Math.max(2, w >> (i + 1)), Math.max(2, h >> (i + 1)), { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }));
+    this.main = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.samples, depthBuffer: true, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); this.main.depthTexture = new THREE.DepthTexture(w, h, THREE.FloatType); this.main.resolveDepthBuffer = false;
+    this.chain = Array.from({ length: this.levels }, (_, i) => new THREE.WebGLRenderTarget(Math.max(2, w >> (i + 1)), Math.max(2, h >> (i + 1)), { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }));
   }
   finish(time: number, target: THREE.WebGLRenderTarget | null = null) {
     let src = this.main.texture; this.chain.forEach((c, i) => { this.down.uniforms.t.value = src; this.down.uniforms.first.value = i === 0 ? 1 : 0; draw(this.r, this.down, c); src = c.texture; });

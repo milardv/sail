@@ -58,6 +58,7 @@ export class Sailor {
       aim(a.up, s, e); this.t.copy(s).addScaledVector(d, L); aim(a.lo, e, this.t); a.hand.position.copy(this.t); a.hand.quaternion.copy(a.lo.quaternion);
     }
   }
+  get tips() { return this.arms.flatMap(a => [a.lo, a.hand]); }
   lean(x: number, z: number) { this.torso.rotation.set(x, 0, z); }
 }
 const Z = new THREE.Vector3(0, 0, 1), dir = new THREE.Vector3(); const aim = (m: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3) => { m.position.copy(a); m.quaternion.setFromUnitVectors(Z, dir.subVectors(b, a).normalize()); };

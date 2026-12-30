@@ -9,7 +9,7 @@ interface Chunk { i: number; j: number; cx: number; cz: number; land: boolean; l
 
 /** Relief réel découpé en dalles, photo aérienne IGN et roche calcaire procédurale de près. */
 export class Coast {
-  readonly group = new THREE.Group(); private chunks: Chunk[] = []; private base!: THREE.Texture; private mats: THREE.ShaderMaterial[] = []; private tiles = new Map<string, { tex: THREE.Texture | null; used: number }>(); private loader = new THREE.TextureLoader();
+  readonly group = new THREE.Group(); private chunks: Chunk[] = []; private base!: THREE.Texture; private mats: THREE.ShaderMaterial[] = []; private tiles = new Map<string, { tex: THREE.Texture | null; used: number }>();
   constructor(private t: Terrain, private sky: Sky, private url: (p: string) => string, private aniso: number) {
     const S = t.info.size / CH, m = (t.info.n - 1) / CH;
     for (let j = 0; j < CH; j++) for (let i = 0; i < CH; i++) {
@@ -17,7 +17,10 @@ export class Coast {
       this.chunks.push({ i, j, cx: (i + 0.5) * S - t.info.size / 2, cz: (j + 0.5) * S - t.info.size / 2, land, lod: -1, mesh: null, cache: new Map() });
     }
   }
-  private texture(path: string) { return new Promise<THREE.Texture>((ok, ko) => this.loader.load(this.url(path), x => { x.colorSpace = THREE.SRGBColorSpace; x.anisotropy = this.aniso; x.flipY = false; ok(x); }, undefined, ko)); }
+  private async texture(path: string) {
+    const q = await fetch(this.url(path)); if (!q.ok) throw new Error(path); const x = new THREE.Texture(await createImageBitmap(await q.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }) as unknown as HTMLImageElement);
+    x.colorSpace = THREE.SRGBColorSpace; x.anisotropy = this.aniso; x.flipY = false; x.needsUpdate = true; return x;
+  }
   async load() {
     this.base = await this.texture('data/ortho/base.webp');
     for (let k = 0; k < 64; k++) this.mats.push(new THREE.ShaderMaterial({
@@ -41,22 +44,23 @@ export class Coast {
   private build(c: Chunk, lod: number) {
     const g0 = c.cache.get(lod); if (g0) return g0;
     const n = this.t.info.n, m = (n - 1) / CH, s = 1 << lod, k = m / s, w = k + 1, H = this.t.h, st = this.t.step, half = this.t.info.size / 2, x0 = c.i * m, z0 = c.j * m;
-    const pos = new Float32Array((w * w + 4 * w) * 3), nor = new Float32Array(pos.length), idx: number[] = [], at = (a: number, b: number) => H[Math.min(n - 1, Math.max(0, b)) * n + Math.min(n - 1, Math.max(0, a))] * 0.1;
+    const pos = new Float32Array((w * w + 4 * w) * 3), nor = new Float32Array(pos.length), idx = new Uint32Array(k * k * 6 + 4 * (w - 1) * 12), at = (a: number, b: number) => H[(b < 0 ? 0 : b >= n ? n - 1 : b) * n + (a < 0 ? 0 : a >= n ? n - 1 : a)] * 0.1; let q0 = 0;
     for (let b = 0, i = 0; b < w; b++) for (let a = 0; a < w; a++, i += 3) {
-      const X = x0 + a * s, Z = z0 + b * s, y = at(X, Z), e = Math.max(1, s >> 1), dx = (at(X - e, Z) - at(X + e, Z)) / (2 * e * st), dz = (at(X, Z - e) - at(X, Z + e)) / (2 * e * st), l = Math.hypot(dx, 1, dz);
+      const X = x0 + a * s, Z = z0 + b * s, y = at(X, Z), e = Math.max(1, s >> 1), dx = (at(X - e, Z) - at(X + e, Z)) / (2 * e * st), dz = (at(X, Z - e) - at(X, Z + e)) / (2 * e * st), l = Math.sqrt(dx * dx + 1 + dz * dz);
       pos[i] = X * st - half; pos[i + 1] = y > 0 ? y : Math.max(y * 1.4 - 0.5, -9); pos[i + 2] = Z * st - half; nor[i] = dx / l; nor[i + 1] = 1 / l; nor[i + 2] = dz / l;
     }
-    for (let b = 0; b < k; b++) for (let a = 0; a < k; a++) { const p = b * w + a, q = p + 1, r = p + w, t = r + 1; if (pos[p * 3 + 1] < -2 && pos[q * 3 + 1] < -2 && pos[r * 3 + 1] < -2 && pos[t * 3 + 1] < -2) continue; idx.push(p, r, q, q, r, t); }
+    for (let b = 0; b < k; b++) for (let a = 0; a < k; a++) { const p = b * w + a, q = p + 1, r = p + w, t = r + 1; if (pos[p * 3 + 1] < -2 && pos[q * 3 + 1] < -2 && pos[r * 3 + 1] < -2 && pos[t * 3 + 1] < -2) continue; idx[q0++] = p; idx[q0++] = r; idx[q0++] = q; idx[q0++] = q; idx[q0++] = r; idx[q0++] = t; }
     // jupes contre les fentes entre niveaux de détail
     const base = w * w, drop = 6 * s, edge = [(i: number) => i, (i: number) => (w - 1) * w + i, (i: number) => i * w, (i: number) => i * w + w - 1];
-    edge.forEach((f, e) => { for (let i = 0; i < w; i++) { const p = f(i), q = base + e * w + i; pos[q * 3] = pos[p * 3]; pos[q * 3 + 1] = pos[p * 3 + 1] - drop; pos[q * 3 + 2] = pos[p * 3 + 2]; nor.copyWithin(q * 3, p * 3, p * 3 + 3); if (i < w - 1 && pos[p * 3 + 1] > 0) { const p2 = f(i + 1); idx.push(p, q, p2, p2, q, q + 1, p, p2, q, p2, q + 1, q); } } });
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setIndex(idx); g.computeBoundingSphere(); c.cache.set(lod, g); return g;
+    edge.forEach((f, e) => { for (let i = 0; i < w; i++) { const p = f(i), q = base + e * w + i; pos[q * 3] = pos[p * 3]; pos[q * 3 + 1] = pos[p * 3 + 1] - drop; pos[q * 3 + 2] = pos[p * 3 + 2]; nor.copyWithin(q * 3, p * 3, p * 3 + 3); if (i < w - 1 && pos[p * 3 + 1] > 0) { const p2 = f(i + 1); idx.set([p, q, p2, p2, q, q + 1, p, p2, q, p2, q + 1, q], q0); q0 += 12; } } });
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setIndex(new THREE.BufferAttribute(idx.slice(0, q0), 1)); g.computeBoundingSphere(); c.cache.set(lod, g); return g;
   }
   /** Ajuste niveaux de détail et photos chargées ; au plus `budget` dalles reconstruites par appel. */
   update(x: number, z: number, budget = 1) {
     const S = this.t.info.size / CH; let left = budget;
     for (const c of this.chunks) {
       if (!c.land) continue; const d = Math.max(0, Math.max(Math.abs(c.cx - x), Math.abs(c.cz - z)) - S / 2), want = d < 700 ? 0 : d < 2400 ? 1 : d < 6000 ? 2 : 3;
+      if (c.mesh) c.mesh.renderOrder = 1 + d * 1e-5;
       if (want !== c.lod && left > 0) {
         left--; const g = this.build(c, want); c.lod = want;
         if (!c.mesh) { c.mesh = new THREE.Mesh(g, this.mats[(c.j >> 1) * 8 + (c.i >> 1)]); c.mesh.matrixAutoUpdate = false; this.group.add(c.mesh); } else c.mesh.geometry = g;
@@ -95,6 +99,6 @@ export async function buildCity(sky: Sky, t: Terrain, url: string) {
           em = vec3(1.0, 0.66, 0.32) * win * step(0.8, h21(id * 1.7 + vC.a * 13.0)) * uNight * 0.55 * mix(0.45, 1.0, lod) + vec3(1.0, 0.6, 0.28) * 0.035 * uNight; }
         vec3 c = b * (uAmb * (0.62 + 0.38 * n.y) * 1.15 + uSunCol * max(dot(n, uSunDir), 0.0) * 1.35 + uSunCol * 0.13 * max(uSunDir.y, 0.0)) + em; o = vec4(aerial(c, vW, cameraPosition), 1.0); }`,
   });
-  for (const g of cells.values()) { const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(g.p, 3)); q.setAttribute('normal', new THREE.Float32BufferAttribute(g.n, 3)); q.setAttribute('tint', new THREE.Float32BufferAttribute(g.c, 4)); q.setIndex(g.i); const mesh = new THREE.Mesh(q, mat); mesh.matrixAutoUpdate = false; group.add(mesh); }
+  for (const g of cells.values()) { const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(g.p, 3)); q.setAttribute('normal', new THREE.Float32BufferAttribute(g.n, 3)); q.setAttribute('tint', new THREE.Float32BufferAttribute(g.c, 4)); q.setIndex(g.i); const mesh = new THREE.Mesh(q, mat); mesh.matrixAutoUpdate = false; mesh.renderOrder = 1; group.add(mesh); }
   return { group, mat };
 }
