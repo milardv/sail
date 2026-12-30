@@ -1,5 +1,7 @@
 # Suivi
 
+En ligne : https://milardv.github.io/sail/, mis à jour à chaque push sur `main`.
+
 ## État au 29 décembre 2026
 - École (15 leçons), navigation libre, régate, 4 traversées, carnet de bord, réglages : jouables de bout en bout.
 - Bateau du joueur détaillé dans `src/boat/fittings.ts` (accastillage, descente et intérieur, mouillage, gréement, marquages). Les adversaires gardent le modèle simple.

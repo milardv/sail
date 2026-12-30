@@ -2,6 +2,8 @@
 
 Simulateur et école de voile dans le navigateur, dans la rade de Marseille. Un sloop de 9,60 m à barre franche, le relief et les fonds réels, quinze leçons, de la navigation libre, des régates et des traversées.
 
+Jouer en ligne : https://milardv.github.io/sail/
+
 ## Lancer
 
 ```bash
