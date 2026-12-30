@@ -50,6 +50,8 @@ export class Wake {
       void main(){ vec2 ed = smoothstep(vec2(0.0), vec2(0.08), min(vUv, 1.0 - vUv)); float k = ed.x * ed.y; vec4 c = texture(t, vUv); o0 = vec4(H(vUv), vec2(H(vUv + vec2(e, 0)) - H(vUv - vec2(e, 0)), H(vUv + vec2(0, e)) - H(vUv - vec2(0, e))) / ${(2 * dx).toFixed(6)}, texture(uE, vUv).g) * k; o1 = vec4(c.b, c.a, texture(dNow, vUv).r, c.g) * k; }`, { t: { value: null }, dNow: { value: null }, uE: { value: this.pyr[1].texture } });
     this.clear();
   }
+  /** Change de carène. */
+  setHull(g: THREE.BufferGeometry) { this.hulls.geometry = g; this.clear(); }
   clear() { const a = this.r.getRenderTarget(), c = new THREE.Color(), k = this.r.getClearAlpha(); this.r.getClearColor(c); this.r.setClearColor(0, 0); for (const t of [...this.st, ...this.dr, ...this.pyr, this.out]) { this.r.setRenderTarget(t); this.r.clear(); } this.r.setRenderTarget(a); this.r.setClearColor(c, k); this.started = false; }
   /** Une gerbe retombe : elle laisse de l'écume. */
   splat(x: number, z: number, size: number, k: number) { if (this.nSplat < SPLATS) this.splats.set([x, z, size, k], this.nSplat++ * 4); }

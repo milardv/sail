@@ -96,9 +96,10 @@ export class Sky {
     this.light.castShadow = true; { const n = quality ? 2048 : 1024; this.light.shadow.mapSize.set(n, n); }
   }
 
-  /** Position du soleil pour Marseille, à la mi-juin par défaut. */
+  /** Latitude et midi solaire du lieu. */ place = { lat: 43.26, noon: 13.65 };
+  /** Position du soleil, à la mi-juin par défaut. */
   setTime(hour: number, dayOfYear = 165) {
-    this.hour = hour; const dec = 23.44 * DEG * Math.sin(2 * Math.PI * (dayOfYear - 81) / 365), lat = 43.26 * DEG, H = (hour - 13.65) * 15 * DEG;
+    this.hour = hour; const dec = 23.44 * DEG * Math.sin(2 * Math.PI * (dayOfYear - 81) / 365), lat = this.place.lat * DEG, H = (hour - this.place.noon) * 15 * DEG;
     const sy = Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(H), east = -Math.cos(dec) * Math.sin(H), north = Math.sin(dec) * Math.cos(lat) - Math.cos(dec) * Math.sin(lat) * Math.cos(H);
     this.sun.set(east, sy, -north).normalize(); this.night = smooth(-0.02, -0.2, sy);
   }

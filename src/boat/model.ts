@@ -3,13 +3,14 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Boat } from '../sim/boat.ts';
 import { clamp, DEG, ease, KT, lerp, smooth } from '../sim/math.ts';
 import { Sailor, type Look } from './crew.ts';
+import { CARENE } from '../world/carene.ts';
 import { WET_PARS } from '../world/wet.ts';
 import { between, BOOM_L, BOOM_Y, BOW, deckGeometry, DECK_TOP, foilGeometry, hullGeometry, LEN, MAST_Z, Mesher, Rope, sheerHalf, sheerY, sOf, tube } from './shape.ts';
 import { at, cabW, fittings, roof, plain, winch as winchGear, type Fine } from './fittings.ts';
 import { bowTexture, flagTexture, ropeTexture, sailTexture, sternTexture, teakTexture } from './textures.ts';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-interface Kit { teak: THREE.Material; gel: THREE.Material; steel: THREE.Material; alu: THREE.Material; dark: THREE.Material; glass: THREE.Material; wood: THREE.Material; wire: THREE.Material; ropeA: THREE.Material; ropeB: THREE.Material; bottom: THREE.Material; flag: THREE.Material; crew: THREE.Material; yellow: THREE.Material; ropeC: THREE.Material; cloth: THREE.Material; paint: THREE.Material; glow: THREE.Material; geo: Record<string, THREE.BufferGeometry> }
+export interface Kit { teak: THREE.Material; gel: THREE.Material; steel: THREE.Material; alu: THREE.Material; dark: THREE.Material; glass: THREE.Material; wood: THREE.Material; wire: THREE.Material; ropeA: THREE.Material; ropeB: THREE.Material; bottom: THREE.Material; flag: THREE.Material; crew: THREE.Material; yellow: THREE.Material; ropeC: THREE.Material; cloth: THREE.Material; paint: THREE.Material; glow: THREE.Material; geo: Record<string, THREE.BufferGeometry> }
 let kit: Kit | null = null, fine: Fine | null = null;
 /** Creux du cockpit assombris et, sur le gelcoat, panneaux antidérapants. */
 function shade(m: THREE.MeshStandardMaterial, grip = false) { // l'intérieur, sans lumière directe, s'assombrit vers l'avant
@@ -23,7 +24,7 @@ function shade(m: THREE.MeshStandardMaterial, grip = false) { // l'intérieur, s
 }
 /** Matériaux et géométries fixes, partagés par tous les bateaux. */
 export const hullShape = () => getKit().geo.hull;
-function getKit(): Kit {
+export function getKit(): Kit {
   if (kit) return kit; const S = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
   const deck = deckGeometry(), steel: THREE.BufferGeometry[] = [], alu: THREE.BufferGeometry[] = [], dark: THREE.BufferGeometry[] = [], glass: THREE.BufferGeometry[] = [], wire: THREE.BufferGeometry[] = [], wood: THREE.BufferGeometry[] = [], gel: THREE.BufferGeometry[] = [deck.gel], yellow: THREE.BufferGeometry[] = [];
   const edge = (z: number, inb = 0.05) => sheerHalf(sOf(z)) - inb, sy = (z: number) => sheerY(sOf(z)) + 0.05;
@@ -102,11 +103,11 @@ class Sail {
 }
 
 /** Petits rubans (penons, faveurs) qui montrent l'écoulement de l'air. */
-class Ribbons {
+export class Ribbons {
   readonly mesh: THREE.Mesh; private P: Float32Array; private n: number; private a = V(0, 0, 0);
   constructor(colors: number[]) { this.n = colors.length; const SEG = 7; this.P = new Float32Array(this.n * (SEG + 1) * 6); const col = new Float32Array(this.P.length), idx: number[] = [], c = new THREE.Color(); colors.forEach((h, r) => { c.set(h); for (let i = 0; i <= SEG; i++) { const k = r * (SEG + 1) * 2 + i * 2; col.set([c.r, c.g, c.b, c.r, c.g, c.b], k * 3); if (i < SEG) idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); } }); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(this.P, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx); this.mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })); this.mesh.frustumCulled = false; }
   /** flow : direction ; calm : 0 file droit, 1 s'agite et retombe */
-  set(r: number, o: THREE.Vector3, flow: THREE.Vector3, len: number, calm: number, t: number) { const S = 7, w = 0.016; for (let i = 0; i <= S; i++) { const u = i / S, k = (r * (S + 1) + i) * 6, wob = Math.sin(t * (9 + calm * 14) - u * 7 + r * 2.1), y = o.y + flow.y * len * u + wob * (0.015 + 0.2 * calm) * u * len + calm * u * len * 0.32 * Math.sin(t * 3.1 + r * 1.7) - calm * u * u * len * 0.25; this.a.set(o.x + flow.x * len * u * (1 - 0.35 * calm) + flow.z * wob * 0.03 * u, y, o.z + flow.z * len * u * (1 - 0.35 * calm)); this.P.set([this.a.x, y - w, this.a.z, this.a.x, y + w, this.a.z], k); } }
+  set(r: number, o: THREE.Vector3, flow: THREE.Vector3, len: number, calm: number, t: number) { const S = 7, w = Math.min(0.016, len * 0.1); for (let i = 0; i <= S; i++) { const u = i / S, k = (r * (S + 1) + i) * 6, wob = Math.sin(t * (9 + calm * 14) - u * 7 + r * 2.1), y = o.y + flow.y * len * u + wob * (0.015 + 0.2 * calm) * u * len + calm * u * len * 0.32 * Math.sin(t * 3.1 + r * 1.7) - calm * u * u * len * 0.25; this.a.set(o.x + flow.x * len * u * (1 - 0.35 * calm) + flow.z * wob * 0.03 * u, y, o.z + flow.z * len * u * (1 - 0.35 * calm)); this.P.set([this.a.x, y - w, this.a.z, this.a.x, y + w, this.a.z], k); } }
   done() { this.mesh.geometry.getAttribute('position').needsUpdate = true; }
 }
 
@@ -120,18 +121,27 @@ export interface Livery { hull: string; stripe: string; accent: string; crew: Lo
 export const LIVERY: Livery = { hull: '#12303f', stripe: '#f1e7d2', accent: '#e4492a', crew: [
   { jacket: '#d8412a', trim: '#22333e', trousers: '#1d2b35', hat: '#f3ead6', hair: '#3a2418', skin: '#c98f6c' }, { jacket: '#e9b13a', trim: '#1d2b35', trousers: '#1d2b35', hat: '#12303f', hair: '#1e1512', skin: '#8f5a3c' }] };
 
+/** Décors de coque : 1 filet, 2 livrée de course en biais, 3 bordés de bois peints, 4 coque unie. */
+const DECO = /* glsl */`if (uDeco.x > 1.5 && uDeco.x < 2.5 && vL.y > 0.135 * uDeco.y) { float dg = hs * 2.6 - (vL.y / uH2.x) * 0.42, fw = fwidth(dg) + 0.001; hc = mix(hc, cA, smoothstep(1.62, 1.62 + fw, dg)); hc = mix(hc, cS, smoothstep(1.50, 1.50 + fw, dg) * smoothstep(1.58 + fw, 1.58, dg)); hc = mix(hc, cA, smoothstep(0.30 + fw, 0.30, dg)); }
+  if (uDeco.x > 2.5 && uDeco.x < 3.5) { float pl = fract((vL.y - sh) * 5.2 / uDeco.y), fp = fwidth(vL.y) * 5.2 / uDeco.y; hc *= 1.0 - 0.30 * smoothstep(0.05 + fp, 0.0, pl) * smoothstep(0.5, 0.1, fp) * step(0.0, vL.y); hc = mix(hc, cS, smoothstep(w, 0.0, abs(vL.y - sh + 0.10 * uDeco.y) - 0.035 * uDeco.y)); }`;
+/** Bordé verni : œuvres vives, liston, décor, et l'eau qui ruisselle quand `wet` est fourni. */
+export function hullMaterial(liv: Livery, wet: Record<string, THREE.IUniform> | null, deco = 1, band = 1) {
+    const hull = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.22, clearcoat: 0.7, clearcoatRoughness: 0.08, side: THREE.DoubleSide }); const cols = [liv.hull, liv.stripe, liv.accent].map(c => new THREE.Color(c));
+    hull.onBeforeCompile = s => { s.uniforms.uH0 ??= CARENE.uH0; s.uniforms.uH2 = CARENE.uH2; s.uniforms.uDeco = { value: new THREE.Vector4(deco, band, 0, 0) }; s.uniforms.cH = { value: cols[0] }; s.uniforms.cS = { value: cols[1] }; s.uniforms.cA = { value: cols[2] }; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vL; uniform vec3 cH, cS, cA; uniform vec4 uH2, uDeco;' + (wet ? '' : ' uniform vec4 uH0;')).replace('#include <color_fragment>', `float w = fwidth(vL.y) + 0.001; vec3 hc = mix(cA * 0.62, cS, smoothstep(0.075 * uDeco.y, 0.075 * uDeco.y + w, vL.y)); hc = mix(hc, cH, smoothstep(0.135 * uDeco.y, 0.135 * uDeco.y + w, vL.y)); float hs = (vL.z - uH0.x) / uH0.y, sh = uH2.x - uH2.y * smoothstep(0.0, 0.8, hs); if (uDeco.x < 1.5) hc = mix(hc, cS, smoothstep(w, 0.0, abs(vL.y - sh + 0.14 * uDeco.y) - 0.014 * uDeco.y)); ${DECO} diffuseColor.rgb = hc;`).replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.05, roughnessFactor, smoothstep(0.1, 0.55, vL.y)); if (vL.y < 0.075) roughnessFactor = 0.42;'); };
+    if (wet) { // eau qui ruisselle, liseré d'écume et reflets dansants
+      const dry = hull.onBeforeCompile; hull.customProgramCacheKey = () => 'coque-mouillee'; hull.onBeforeCompile = (s, r) => { dry(s, r); Object.assign(s.uniforms, wet); s.vertexShader = s.vertexShader.replace('varying vec3 vL;', 'varying vec3 vL; varying vec3 vNW, vNL;').replace('vL = position;', 'vL = position; vNL = normal; vNW = mat3(modelMatrix) * normal;');
+        s.fragmentShader = s.fragmentShader.replace('varying vec3 vL;', `varying vec3 vL; varying vec3 vNW, vNL; ${WET_PARS}`).replace('diffuseColor.rgb = hc;', 'wetHull(vL, normalize(vNL), normalize(vNW), hc); diffuseColor.rgb = hc;').replace('if (vL.y < 0.075) roughnessFactor = 0.42;', 'if (vL.y < 0.075) roughnessFactor = 0.42; roughnessFactor = mix(mix(roughnessFactor, 0.06, gFilm), 0.95, gFoam);').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += gCaus * (diffuseColor.rgb + 0.035);'); };
+    }
+    return hull;
+}
+
 export class BoatModel {
   readonly group = new THREE.Group(); readonly body = new THREE.Group(); readonly main: Sail; readonly jib: Sail; readonly inverse = new THREE.Matrix4(); readonly skipper: Sailor; readonly mate: Sailor;
   private boom = new THREE.Group(); private roll: THREE.Mesh; private furlRoll: THREE.Mesh; private tiller = new THREE.Group(); private windex = new THREE.Group(); private rudder: THREE.Mesh; private ropes: Record<string, Rope> = {}; private rib: Ribbons; private flag: THREE.Mesh; private flagBase: Float32Array; private side = 1; private mateSide = -1; private t = Math.random() * 50;
   private card: THREE.Mesh; private dial: { c: HTMLCanvasElement; tex: THREE.CanvasTexture; next: number } | null = null; readonly lights = new THREE.Group(); private a = V(0, 0, 0); private b = V(0, 0, 0); private c = V(0, 0, 0); private f = V(0, 0, 0); hailed = 0;
   constructor(liv: Livery = LIVERY, readonly player = true, shadows = true, wet: Record<string, THREE.IUniform> | null = null) {
     const k = getKit(), g = k.geo, body = this.body; this.group.rotation.order = 'YXZ'; this.group.add(body); const add = (geo: THREE.BufferGeometry, m: THREE.Material, p: THREE.Object3D = body) => { const x = new THREE.Mesh(geo, m); x.castShadow = x.receiveShadow = true; p.add(x); return x; };
-    const hull = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.22, clearcoat: 0.7, clearcoatRoughness: 0.08, side: THREE.DoubleSide }); const cols = [liv.hull, liv.stripe, liv.accent].map(c => new THREE.Color(c));
-    hull.onBeforeCompile = s => { s.uniforms.cH = { value: cols[0] }; s.uniforms.cS = { value: cols[1] }; s.uniforms.cA = { value: cols[2] }; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vL;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = position;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vL; uniform vec3 cH, cS, cA;').replace('#include <color_fragment>', 'float w = fwidth(vL.y) + 0.001; vec3 hc = mix(cA * 0.62, cS, smoothstep(0.075, 0.075 + w, vL.y)); hc = mix(hc, cH, smoothstep(0.135, 0.135 + w, vL.y)); float sh = 1.34 - 0.32 * smoothstep(0.0, 0.8, (vL.z + 4.75) / 9.3); hc = mix(hc, cS, smoothstep(w, 0.0, abs(vL.y - sh + 0.14) - 0.014)); diffuseColor.rgb = hc;').replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.05, roughnessFactor, smoothstep(0.1, 0.55, vL.y)); if (vL.y < 0.075) roughnessFactor = 0.42;'); };
-    if (wet) { // eau qui ruisselle, liseré d'écume et reflets dansants
-      const dry = hull.onBeforeCompile; hull.customProgramCacheKey = () => 'coque-mouillee'; hull.onBeforeCompile = (s, r) => { dry(s, r); Object.assign(s.uniforms, wet); s.vertexShader = s.vertexShader.replace('varying vec3 vL;', 'varying vec3 vL; varying vec3 vNW, vNL;').replace('vL = position;', 'vL = position; vNL = normal; vNW = mat3(modelMatrix) * normal;');
-        s.fragmentShader = s.fragmentShader.replace('varying vec3 vL;', `varying vec3 vL; varying vec3 vNW, vNL; ${WET_PARS}`).replace('diffuseColor.rgb = hc;', 'wetHull(vL, normalize(vNL), normalize(vNW), hc); diffuseColor.rgb = hc;').replace('if (vL.y < 0.075) roughnessFactor = 0.42;', 'if (vL.y < 0.075) roughnessFactor = 0.42; roughnessFactor = mix(mix(roughnessFactor, 0.06, gFilm), 0.95, gFoam);').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += gCaus * (diffuseColor.rgb + 0.035);'); };
-    }
+    const hull = hullMaterial(liv, wet);
     add(g.hull, hull); add(g.teak, k.teak); add(g.gel, k.gel); add(g.steel, k.steel); add(g.alu, k.alu); add(g.dark, k.dark); add(g.glass, k.glass); add(g.wire, k.wire).receiveShadow = false; add(g.wood, k.wood); add(g.yellow, k.yellow); add(g.keel, k.bottom); add(g.bulb, k.bottom); if (player) {
       const F = fine ??= fittings(), lit = (geo: THREE.BufferGeometry, m: THREE.Material, p?: THREE.Object3D) => { const x = add(geo, m, p); x.layers.set(1); x.castShadow = shadows; return x; }; lit(F.steel, k.steel); lit(F.alu, k.alu); lit(F.dark, k.dark); lit(F.gel, k.gel); lit(F.wood, k.wood); lit(F.ropeA, k.ropeA); lit(F.ropeB, k.ropeB); lit(F.ropeC, k.ropeC); lit(F.cloth, k.cloth); lit(F.paint, k.paint); lit(F.glass, k.glass); lit(F.glow, k.glow).castShadow = false; lit(F.boomSteel, k.steel, this.boom).castShadow = false; lit(F.boomDark, k.dark, this.boom); lit(F.boomRope, k.ropeB, this.boom); lit(F.bag, k.cloth, this.boom); this.group.traverse(o => { if (o.layers.mask === 2 && o.castShadow && ![F.bag, F.cloth].includes((o as THREE.Mesh).geometry)) this.tiny.push(o); });
       const decal = (map: THREE.Texture) => new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.4, polygonOffset: true, polygonOffsetFactor: -2 }); lit(F.decalStern, decal(sternTexture())).castShadow = false; lit(F.decalBow, decal(bowTexture(liv.accent, liv.stripe))).castShadow = false;

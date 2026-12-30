@@ -1,7 +1,7 @@
 import { clamp, lerp, rng, smooth } from './math.ts';
 
 export interface Mark { type: string; name: string | null; x: number; z: number; y: number; cat: string | null; light: string | null; color: string | null; period: string | null }
-export interface WorldInfo { size: number; n: number; lat0: number; lon0: number; mLat: number; mLon: number; tiles: string[]; marks: Mark[]; places: { name: string; kind: string; x: number; z: number }[] }
+export interface WorldInfo { size: number; n: number; lat0: number; lon0: number; mLat: number; mLon: number; tiles: string[]; marks: Mark[]; places: { name: string; kind: string; x: number; z: number }[]; /** milieu du chenal, de la mer vers l'amont */ route?: [number, number][] }
 
 export async function inflate(url: string) {
   const r = await fetch(url); if (!r.ok) throw new Error(`Fichier introuvable : ${url}`);
@@ -11,14 +11,16 @@ export async function inflate(url: string) {
 /** Relief et fonds réels : décimètres, positif à terre, négatif sous l'eau. */
 export class Terrain {
   readonly step: number; readonly info: WorldInfo; readonly h: Int16Array;
-  constructor(info: WorldInfo, h: Int16Array) { this.info = info; this.h = h; this.step = info.size / (info.n - 1); }
-  static decode(info: WorldInfo, raw: Uint8Array) {
+  /** hauteur du couvert, en mètres */ readonly trees: Uint8Array | null;
+  constructor(info: WorldInfo, h: Int16Array, trees: Uint8Array | null = null) { this.trees = trees; this.info = info; this.h = h; this.step = info.size / (info.n - 1); }
+  static decode(info: WorldInfo, raw: Uint8Array, trees: Uint8Array | null = null) {
     const n = info.n, h = new Int16Array(n * n), hi = n * n;
     for (let r = 0, i = 0, first = 0; r < n; r++) {
       let v = 0;
       for (let c = 0; c < n; c++, i++) { const d = (raw[i] | (raw[hi + i] << 8)) << 16 >> 16; if (c === 0) { v = first + d; first = v; } else v += d; h[i] = v; }
     }
-    return new Terrain(info, h);
+    if (trees) for (let r = 0, i = 0; r < n; r++) for (let c = 0, v = 0; c < n; c++, i++) trees[i] = v = v + trees[i] & 255;
+    return new Terrain(info, h, trees);
   }
   /** Altitude en mètres, interpolée. */
   at(x: number, z: number) {

@@ -1,6 +1,6 @@
 # Grand Largue
 
-Simulateur et école de voile dans le navigateur, dans la rade de Marseille. Un sloop de 9,60 m à barre franche, le relief et les fonds réels, quinze leçons, de la navigation libre, des régates et des traversées.
+Simulateur et école de voile dans le navigateur, dans la rade de Marseille et sur la côte de Névez, jusqu'à Pont-Aven par la ria de l'Aven. Huit bateaux, de l'Optimist à la goélette de 32 m, le relief réel, un tuto à bord, quinze leçons, de la navigation libre, des régates et des traversées.
 
 Jouer en ligne : https://milardv.github.io/sail/
 
@@ -30,6 +30,7 @@ Ouvrir sur le téléphone l'adresse « Network » affichée. Le jeu se joue debo
 | Confier la grand-voile à l'équipage | H | bouton « Équipage » |
 | Prendre, larguer un ris | R, T | « Manœuvres » |
 | Rouler, dérouler le génois | F, G | « Manœuvres » |
+| Envoyer, affaler le spi (Class40, IMOCA) | Y | « Manœuvres » |
 | Vue, carte, pause | V, M, Échap | boutons en haut à droite |
 | Regarder autour | souris | glisser un doigt sur le ciel |
 

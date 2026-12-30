@@ -3,9 +3,27 @@
 En ligne : https://milardv.github.io/sail/, mis à jour à chaque push sur `main`.
 
 ## État au 30 décembre 2026
-- École (15 leçons), navigation libre, régate, 4 traversées, carnet de bord, réglages : jouables de bout en bout.
-- Bateau du joueur détaillé dans `src/boat/fittings.ts` (accastillage, descente et intérieur, mouillage, gréement, marquages). Les adversaires gardent le modèle simple.
+- Tuto à bord (15 étapes, proposé à la première partie, passable, entrée propre dans le menu), école (15 leçons), navigation libre, régate, 6 traversées, carnet de bord, réglages : jouables de bout en bout.
+- Huit bateaux au choix, d'Optimist à goélette ; deux zones, Marseille et Névez avec la ria de l'Aven jusqu'à Pont-Aven.
+- Croiseur du joueur détaillé dans `src/boat/fittings.ts` (accastillage, descente et intérieur, mouillage, gréement, marquages). Les adversaires gardent le modèle simple.
 - Téléphone : barre au pouce gauche, écoutes à glisser, tiroir « Manœuvres », voiles confiées à l'équipage hors école, installation sur l'écran d'accueil.
+
+## Bateaux
+- `src/sim/ships.ts` : tout ce qui distingue un bateau (dimensions, voilure, carène, stabilité, meilleurs angles, caméras). `cur.ship` est le bateau de la partie, adversaires compris.
+- `src/boat/plans.ts` : plan 3D des sept autres bateaux, monté avec les pièces de `chantier.ts` (pont, espars, haubans) et `voiles.ts` (toutes coupes) par `fleet.ts`. Le croiseur garde `model.ts`.
+- `src/world/carene.ts` : forme de carène partagée avec la mer, la coque mouillée et les embruns.
+- Dériveurs et catamaran : rappel, chavirage, pagaie à la place du moteur, pas de ris. Class40 et IMOCA : spi ou gennaker (touche Y). IMOCA : foils au-delà de 13 nœuds environ.
+- École et tuto toujours sur le croiseur. Chronos et médailles des traversées par bateau (`id@bateau`), temps à battre selon `pace`.
+- Tirant d'eau : la remontée de l'Aven et les départs dans la ria sont fermés aux bateaux de plus de 2,5 m (`deep`).
+- Vitesses, virements et chavirage vérifiés par `tests/bateaux.test.ts`.
+
+## Zones
+- `src/zones.ts` : lieux, couleurs d'eau et de roche, mouillages. Données de l'Aven dans `public/data/aven`, chargées seulement quand on y va.
+- `ZONE=aven raw/venv/bin/python tools/fetch.py` puis `ZONE=aven raw/venv/bin/python -u tools/build.py` (environ 1 min 30). Sans `ZONE` : Marseille.
+- Ria toujours à pleine mer, sans marée ni courant. Fonds du chenal estimés, au moins 3 m sur la route tracée.
+
+## Tuto
+- `src/school/tuto.ts` : étapes en trois temps (explique, fais, bravo), caméra et repère sur la pièce concernée.
 
 ## Eau et coque
 - `src/world/wake.ts` : vagues du bateau calculées sur la carte graphique avec la vraie dispersion, poussées par la carène réelle (gîte et tangage compris) ; écume et eau brassée en découlent.
@@ -24,7 +42,8 @@ En ligne : https://milardv.github.io/sail/, mis à jour à chaque push sur `main
 - `public/data` : données de la rade, produites par `tools/fetch.py` puis `tools/build.py` (sources dans `raw/`, hors dépôt).
 
 ## Outils (serveur `npm run dev` lancé, Chrome installé)
-- `node tools/play.mjs lesson:virer race:thermique voyage:port` : joue une partie avec les vraies commandes, sans la dessiner.
+- `node tools/play.mjs lesson:virer race:thermique voyage:port` : joue une partie avec les vraies commandes, sans la dessiner. Aussi `tuto`, `voyage:aven` ; `BATEAU=laser` devant pour changer de bateau. Une modification du code recharge la page et coupe la partie en cours.
+- `node tools/shots.mjs "nom|adresse|script|attente"` : captures à la suite dans `raw/shots`.
 - `node tools/ui.mjs` : parcours souris et clavier, sur le build (port 5199, `npm run preview`).
 - `W=390 H=844 node tools/mobile.mjs` : parcours au doigt, deux pouces compris, et contrôle des chevauchements.
 - `node tools/detail.mjs cockpit winch poupe` : gros plans du bateau dans `raw/shots`.
@@ -34,10 +53,13 @@ En ligne : https://milardv.github.io/sail/, mis à jour à chaque push sur `main
 - `node tools/eau.mjs mistral joue ras`, `embrun.mjs`, `sillage.mjs` : vues de l'eau contre la coque, gerbes, relief du sillage.
 
 ## Adresses d'essai
-`?dev&go=lesson:virer`, `?dev&go=free:calanques:mistral&h=19`, `?dev&go=race:thermique`, `?dev&go=voyage:planier`
+`?dev&go=lesson:virer`, `?dev&go=free:calanques:mistral&h=19`, `?dev&go=race:thermique`, `?dev&go=voyage:planier`, `?dev&go=tuto`, `?dev&go=free:kerdruc:brise&bateau=cotre`
+Bateaux : optimist, laser, hobie, sloop, cotre, class40, imoca, goelette.
 
 ## Limites connues
 - Jamais essayé sur un vrai téléphone ni avec une vraie manette : seulement dans un téléphone émulé.
 - Son vérifié par mesure, pas à l'oreille.
 - Sur une puce Intel Iris Xe, calcul d'une image : 7,2 ms en navigation libre et 9,8 ms en régate en 1440×810, 13,1 ms en régate en 1920×1080. Mesuré dans un Chrome sans fenêtre, dont la cadence affichée (une trentaine d'images/s) ne reflète pas celle d'un vrai écran.
+- En 1280×720 : 6,2 à 7,8 ms selon le bateau en navigation libre, 9,8 ms dans la ria, 9,3 ms en régate, 11 ms à cinq goélettes.
+- Régates de goélettes : contacts encore fréquents au départ et à la bouée.
 - Notre-Dame de la Garde n'a pas de modèle propre.

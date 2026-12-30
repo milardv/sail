@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Boat } from '../sim/boat.ts';
 import { clamp, DEG, lerp } from '../sim/math.ts';
 import { STATIONS, STATION_STEP } from '../sim/waves.ts';
-import { sheerY, waterHalf } from '../boat/shape.ts';
+import { freeboard, halfAt } from '../sim/ships.ts';
 import type { Sky } from './sky.ts';
 import type { Wake } from './wake.ts';
 
@@ -34,20 +34,20 @@ export class Spray {
 
   /** Embruns de carène : chaque couple de l'avant projette de l'eau selon sa vitesse d'entrée. dens : 1 pour le joueur. */
   hull(b: Boat, m: THREE.Matrix4, dt: number, dens: number) {
-    const s = Math.sin(b.heading), c = Math.cos(b.heading), sh = Math.sin(b.heel), ch = Math.cos(b.heel), u = Math.max(0, b.u), at = (a: Float32Array, x: number) => { const f = clamp(x / STATION_STEP + 3, 0, STATIONS - 1), i = Math.min(STATIONS - 2, f | 0); return lerp(a[i], a[i + 1], f - i); };
+    const s = Math.sin(b.heading), c = Math.cos(b.heading), sh = Math.sin(b.heel), ch = Math.cos(b.heel), u = Math.max(0, b.u), at = (a: Float32Array, x: number) => { const f = clamp(x / (STATION_STEP * b.k.l) + 3, 0, STATIONS - 1), i = Math.min(STATIONS - 2, f | 0); return lerp(a[i], a[i + 1], f - i); };
     this.debt = Math.min(this.debt, 40); const N = 11; for (let i = 0; i < N; i++) for (const side of [-1, 1]) {
-      const q = (i + Math.random()) / N * 0.40, x = 4.75 - 9.3 * q, half = waterHalf(q), e = at(b.entry, x), sunk = at(b.sunk, x), nf = clamp((waterHalf(q + 0.012) - half) / 0.112, 0, 0.75), l = side * (half + 0.05), yl = clamp((sunk + l * sh) / ch, -0.5, 1.5); if (sunk < -0.5 - 0.3 * q) continue;
+      const q = (i + Math.random()) / N * 0.40, H = b.spec.hull, x = -H.bow - H.len * q, half = halfAt(H, q), e = at(b.entry, x), sunk = at(b.sunk, x), nf = clamp((halfAt(H, q + 0.012) - half) / (0.012 * H.len), 0, 0.75), l = side * (half + 0.05) + (H.off ? (i & 1 ? H.off : -H.off) : 0), yl = clamp((sunk + l * sh) / ch, -0.5, 1.5); if (sunk < -0.5 - 0.3 * q) continue;
       const vn = u * nf * 0.92 + Math.max(e, -0.4) * (0.55 + 0.5 * (1 - q * 2)) + side * b.v * 0.6 + side * b.heel * 0.7, I = vn - 0.80; if (I <= 0) continue;
       let k = Math.min(9, (34 * I ** 1.7 + 60 * Math.max(0, e - 0.7) ** 2) * dens * dt); k = Math.floor(k + Math.random()); while (k-- > 0) {
-        const R = Math.random(), kind: Kind = R < 0.36 ? 2 : R < 0.36 + 0.14 * Math.min(1, I) ? 1 : 0, P = Math.min(I, 2.4), up = (0.35 + 1.55 * Math.random()) * (0.55 + P) * (kind === 2 ? 0.75 : 1) + Math.max(0, e) * 0.55, out = side * (0.45 + Math.random() * 1.25) * (0.35 + 0.75 * P), f = u * (kind === 2 ? 0.72 : 0.52 + Math.random() * 0.4), yy = Math.min(yl, sheerY(q)) + 0.03 + Math.random() * 0.10;
+        const R = Math.random(), kind: Kind = R < 0.36 ? 2 : R < 0.36 + 0.14 * Math.min(1, I) ? 1 : 0, P = Math.min(I, 2.4), up = (0.35 + 1.55 * Math.random()) * (0.55 + P) * (kind === 2 ? 0.75 : 1) + Math.max(0, e) * 0.55, out = side * (0.45 + Math.random() * 1.25) * (0.35 + 0.75 * P), f = u * (kind === 2 ? 0.72 : 0.52 + Math.random() * 0.4), yy = Math.min(yl, freeboard(H, q)) + 0.03 + Math.random() * 0.10;
         M.set(l + side * 0.05 * yy, yy, -x).applyMatrix4(m); this.emit(M.x, M.y, M.z, s * f + c * out, up, -c * f + s * out, kind === 0 ? 0.11 + Math.random() * 0.17 * (0.7 + P) : kind === 1 ? 0.22 + 0.25 * P : 0.13 + Math.random() * 0.13 * (0.8 + P), kind === 2 ? 0.28 + Math.random() * 0.3 : kind === 1 ? 0.4 + Math.random() * 0.5 : 0.55 + Math.random() * 0.8, kind, kind === 1 ? 0.4 : 0.8, M.y - yy); }
     }
     // livet sous le vent dans l'eau : elle court sur le passavant
-    const lee = Math.sign(b.heel), dip = Math.abs(sh) * 1.55 - 0.80 + at(b.sunk, -0.6); if (dip > 0 && u > 1) { let k = Math.min(6, dip * 90 * u / 3 * dens * dt); k = Math.floor(k + Math.random()); while (k-- > 0) { const x = 1.9 - Math.random() * 5.2, h = waterHalf((4.75 - x) / 9.3) + 0.1; M.set(lee * h, 1.05, -x).applyMatrix4(m); const back = 0.25 + Math.random() * 0.4; this.emit(M.x, M.y, M.z, s * u * back + c * lee * 0.7, 0.5 + Math.random() * 1.1, -c * u * back + s * lee * 0.7, 0.14 + Math.random() * 0.2, 0.35 + Math.random() * 0.45, Math.random() < 0.6 ? 2 : 0, 0.9, M.y - 0.15); } }
+    const lee = Math.sign(b.heel), dip = Math.abs(sh) * b.spec.beam * 0.484 - b.spec.hull.fb1 * 0.78 + at(b.sunk, -0.6); if (dip > 0 && u > 1) { let k = Math.min(6, dip * 90 * u / 3 * dens * dt); k = Math.floor(k + Math.random()); while (k-- > 0) { const H = b.spec.hull, x = (1.9 - Math.random() * 5.2) * b.k.l, h = halfAt(H, (-H.bow - x) / H.len) + H.off + 0.1; M.set(lee * h, H.fb1, -x).applyMatrix4(m); const back = 0.25 + Math.random() * 0.4; this.emit(M.x, M.y, M.z, s * u * back + c * lee * 0.7, 0.5 + Math.random() * 1.1, -c * u * back + s * lee * 0.7, 0.14 + Math.random() * 0.2, 0.35 + Math.random() * 0.45, Math.random() < 0.6 ? 2 : 0, 0.9, M.y - 0.15); } }
   }
   /** Gerbe d'un choc d'étrave, des deux bords. */
   burst(b: Boat, m: THREE.Matrix4, p: number) {
-    const s = Math.sin(b.heading), c = Math.cos(b.heading), n = 34 + p * 130 | 0; for (let i = 0; i < n; i++) { const side = Math.random() < 0.5 ? -1 : 1, q = 0.015 + Math.random() ** 1.5 * 0.3, R = Math.random(), kind: Kind = R < 0.3 ? 2 : R < 0.55 ? 1 : 0, up = (1.0 + Math.random() * 3.6) * (0.45 + p * 0.75), out = side * (0.7 + Math.random() * 2.6) * (0.5 + p * 0.6), f = b.u * (0.55 + Math.random() * 0.5); M.set(side * (waterHalf(q) + 0.08), 0.15 + Math.random() * 0.4, -4.75 + 9.3 * q).applyMatrix4(m);
+    const s = Math.sin(b.heading), c = Math.cos(b.heading), n = 34 + p * 130 | 0; for (let i = 0; i < n; i++) { const side = Math.random() < 0.5 ? -1 : 1, q = 0.015 + Math.random() ** 1.5 * 0.3, R = Math.random(), kind: Kind = R < 0.3 ? 2 : R < 0.55 ? 1 : 0, up = (1.0 + Math.random() * 3.6) * (0.45 + p * 0.75), out = side * (0.7 + Math.random() * 2.6) * (0.5 + p * 0.6), f = b.u * (0.55 + Math.random() * 0.5); M.set(side * (halfAt(b.spec.hull, q) + 0.08) + (b.spec.hull.off ? Math.sign(Math.random() - 0.5) * b.spec.hull.off : 0), 0.15 + Math.random() * 0.4 * Math.min(1, b.k.l), b.spec.hull.bow + b.spec.hull.len * q).applyMatrix4(m);
       this.emit(M.x, M.y, M.z, s * f + c * out, up, -c * f + s * out, kind === 1 ? 0.35 + 0.4 * p : 0.12 + Math.random() * 0.22 * (0.7 + p), (kind === 1 ? 0.45 : 0.6) + Math.random() * (kind === 1 ? 0.6 : 1.1), kind, kind === 1 ? 0.45 : 0.95, M.y - 0.35); }
   }
   update(dt: number, wx: number, wz: number) {

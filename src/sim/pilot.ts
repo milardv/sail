@@ -11,11 +11,13 @@ export class Pilot {
   }
   trim(b: Boat, dt: number, main = true, jib = true, rate = 1.6) {
     const id = b.ideal();
-    const over = clamp((Math.abs(b.heel) / DEG - 22) / 14, 0, 1) * 0.22; // dans la risée, on choque
+    const over = clamp((Math.abs(b.heel) / DEG - b.spec.heelOK + 2) / (b.spec.heelOK * 0.58), 0, 1) * (b.spec.capsize ? 0.5 : 0.22); // dans la risée, on choque
     if (main) b.mainSheet = ease(b.mainSheet, Math.min(1, mainSheetFor(id.main) + over), rate, dt);
     if (jib) b.jibSheet = ease(b.jibSheet, jibSheetFor(id.jib), rate, dt);
   }
   /** Réduction de voilure d'un équipage prudent, selon le vent réel en nœuds. */
-  reef(b: Boat, kt: number) { b.reef = kt > 24 ? 2 : kt > 19 ? 1 : 0; b.furl = kt > 30 ? 0.65 : kt > 23 ? 0.42 : kt > 17.5 ? 0.18 : 0; }
+  reef(b: Boat, kt: number) { if (!b.spec.reefs) return; b.reef = kt > 24 ? 2 : kt > 19 ? 1 : 0; b.furl = kt > 30 ? 0.65 : kt > 23 ? 0.42 : kt > 17.5 ? 0.18 : 0; }
+  /** Spi au portant, tant que le vent le permet. */
+  kite(b: Boat) { if (b.spec.spi) { const a = Math.abs(b.twa) / DEG; b.wantSpi = b.wantSpi ? a > 98 && b.tws < 12 : a > 112 && b.tws < 10.5; } }
 }
 export const headingFor = (twd: number, twaDeg: number) => wrap(twd - twaDeg * DEG);

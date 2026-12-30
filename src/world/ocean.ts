@@ -3,25 +3,19 @@ import { buildSea, CASCADES, CHOP, type Cascade, type SeaState } from '../sim/wa
 import { Wind, type Terrain } from '../sim/world.ts';
 import { AERIAL, HASH, SKY_READ } from './glsl.ts';
 import { draw, pass } from './pass.ts';
+import { CARENE, CARENE_GLSL } from './carene.ts';
+import type { Zone } from '../zones.ts';
 import type { Sky } from './sky.ts';
 import { FOAM_GLSL, foamTexture } from './foam.ts';
 
 /** Finesse de chaque nappe de vagues : au moins quatre points pour la plus courte. */
 const N = [128, 128, 128, 192];
-/** La carène en formule, dans le repère du bateau : coupe au ras de l'eau, contact et œuvres vives vues par transparence. */
-const HULL_GLSL = /* glsl */`
-float hullHalf(float s){ return 1.56 * pow(sin(1.5707963 * pow(s, 0.72)), 0.92) * (1.0 - 0.30 * smoothstep(0.62, 1.0, s)); }
-float hullS(vec3 q){ float s = (q.z + 4.75) / 9.3; return s - 0.0301 * pow(1.0 - clamp(s, 0.0, 1.0), 6.0) * (1.0 - q.y / 1.34); }
-// distance latérale à la coque, négative dedans
-float hullSide(vec3 q, float s){ float c = clamp(s, 0.004, 0.995), hw = hullHalf(c); if (q.y > 0.0) return abs(q.x) - hw - (0.055 + 0.075 * smoothstep(0.0, 0.25, c)) * pow(q.y / 1.2, 0.8);
-  float yk = -0.52 * pow(max(0.0, sin(3.14159 * clamp(c * 0.93 + 0.05, 0.0, 1.0))), 0.75) + 0.10 * smoothstep(0.85, 1.0, c), sa = pow(clamp(q.y / min(yk, -0.02), 0.0, 1.0), 0.87); return sa > 0.985 ? abs(q.x) + 0.05 : abs(q.x) - hw * pow(max(0.0, 1.0 - sa * sa), 0.36); }`;
-
 /** À travers l'eau claire : bordés, quille et safran du bateau du joueur, de plus en plus bleus avec l'épaisseur d'eau. */
-const UNDER = /* glsl */`if (dist < 45.0 && abs(hq.x) < 3.4 && hq.z > -6.0 && hq.z < 6.4 && nv > 0.10) {
-            vec3 T = mat3(uHull[0]) * refract(-V, n, 0.752); float t = 0.0, st = 0.07, hit = -1.0; vec3 q = hq;
-            for (int i = 0; i < 9; i++){ float a = t; t += st; st *= 1.42; q = hq + T * t; float s = hullS(q); if (s > 0.002 && s < 0.99 && hullSide(q, s) < 0.0 && q.y > -0.56) { for (int j = 0; j < 4; j++){ float m = (a + t) * 0.5; q = hq + T * m; if (hullSide(q, hullS(q)) < 0.0) t = m; else a = m; } hit = t; break; } }
-            vec3 pc = q.y > 0.13 ? uTop : q.y > 0.075 ? vec3(0.58, 0.55, 0.46) : uPaint; float lit = 0.30 + 0.22 * smoothstep(-0.5, 0.0, q.y);
-            float tk = -hq.x / (abs(T.x) < 1e-4 ? 1e-4 : T.x); if (tk > 0.0 && tk < 7.0 && (hit < 0.0 || tk < hit)) { vec3 k = hq + T * tk; float v = clamp((-0.42 - k.y) / 1.30, 0.0, 1.0); bool keel = k.y < -0.36 && k.y > -1.97 && k.z > mix(-0.75, -0.25, v) && k.z < mix(1.0, 0.9, v), rud = k.y < -0.10 && k.y > -1.5 && k.z > 3.84 && k.z < 4.34; if (keel || rud) { hit = tk; pc = vec3(0.012, 0.017, 0.022); lit = 0.9; } }
+const UNDER = /* glsl */`if (dist < 45.0 && abs(hq.x) < uH0.z + uH2.w + 1.9 && hq.z > uH0.x - 1.3 && hq.z < uH0.x + uH0.y + 1.8 && nv > 0.10) {
+            vec3 T = mat3(uHull[0]) * refract(-V, n, 0.752); float t = 0.0, st = 0.07 * uH3.w, hit = -1.0; vec3 q = hq;
+            for (int i = 0; i < 9; i++){ float a = t; t += st; st *= 1.42; q = hq + T * t; float s = hullS(q); if (s > 0.002 && s < 0.99 && hullSide(q, s) < 0.0 && q.y > -1.08 * uH0.w) { for (int j = 0; j < 4; j++){ float m = (a + t) * 0.5; q = hq + T * m; if (hullSide(q, hullS(q)) < 0.0) t = m; else a = m; } hit = t; break; } }
+            vec3 pc = q.y > 0.13 ? uTop : q.y > 0.075 ? vec3(0.58, 0.55, 0.46) : uPaint; float lit = 0.30 + 0.22 * smoothstep(-0.96 * uH0.w, 0.0, q.y);
+            float tk = -hq.x / (abs(T.x) < 1e-4 ? 1e-4 : T.x); if (tk > 0.0 && tk < 7.0 && (hit < 0.0 || tk < hit)) { vec3 k = hq + T * tk; float v = clamp((uKeelY.x - 0.06 - k.y) / max(uKeelY.x - uKeelY.y - 0.31, 0.1), 0.0, 1.0); bool keel = uH2.w == 0.0 && k.y < uKeelY.x && k.y > uKeelY.y && k.z > mix(uKeelZ.x, uKeelZ.z, v) && k.z < mix(uKeelZ.y, uKeelZ.w, v), rud = uH2.w == 0.0 && k.y < uKeelY.z && k.y > uKeelY.w && k.z > uRudZ.x && k.z < uRudZ.y; if (keel || rud) { hit = tk; pc = vec3(0.012, 0.017, 0.022); lit = 0.9; } }
             if (hit > 0.0) { vec3 thru = exp(-vec3(0.62, 0.12, 0.08) * hit * 2.1 - 0.42 * hit) * 0.86; body = mix(body, pc * lum * lit * (0.55 + 0.45 * sh), thru * (1.0 - 0.8 * turb)); } }`;
 
 export class Ocean {
@@ -43,7 +37,6 @@ export class Ocean {
 
     this.gustTex = new THREE.DataTexture(wind.tex, Wind.n, Wind.n); this.gustTex.wrapS = this.gustTex.wrapT = THREE.RepeatWrapping; this.gustTex.magFilter = THREE.LinearFilter; this.gustTex.minFilter = THREE.LinearMipmapLinearFilter; this.gustTex.generateMipmaps = true; this.gustTex.needsUpdate = true;
     this.shelterTex = new THREE.DataTexture(wind.shelter, wind.shelterN, wind.shelterN); this.shelterTex.magFilter = this.shelterTex.minFilter = THREE.LinearFilter; this.shelterTex.needsUpdate = true;
-    const depth = depthTexture(terrain);
     this.shared = {
       uD: { value: this.rts.map(a => a[0].textures[0]) }, uS: { value: this.rts.map(a => a[0].textures[1]) },
       uGust: { value: this.gustTex }, uShelter: { value: this.shelterTex }, uGustOff: { value: new THREE.Vector2() }, uGustAmp: { value: 0.3 }, uWorld: { value: terrain.info.size }, uTime: { value: 0 },
@@ -52,8 +45,8 @@ export class Ocean {
     this.mat = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, lights: true,
       uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...sky.read, ...this.shared,
-        uSunDir: { value: sky.sun }, uSunCol: { value: sky.sunColor }, uAmb: { value: sky.ambient }, uDepth: { value: depth }, uWindK: { value: 0.4 }, uReflect: { value: reflect }, uReflectOn: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) },
-        uHull: { value: [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4()] }, uHullC: { value: Array.from({ length: 6 }, () => new THREE.Vector3()) }, uHullN: { value: 0 }, uFoamT: { value: foamTexture(r) }, uPaint: { value: new THREE.Color('#e4492a').multiplyScalar(0.62) }, uTop: { value: new THREE.Color('#12303f') }, uNight: { value: 0 }, uMoon: { value: new THREE.Vector3(-0.45, 0.62, 0.5).normalize() }, uRain: { value: 0 }, uLow: { value: 0 } },
+        uSunDir: { value: sky.sun }, uSunCol: { value: sky.sunColor }, uAmb: { value: sky.ambient }, uDepth: { value: null }, uK: { value: new THREE.Vector3(0.36, 0.062, 0.040) }, uDeep: { value: new THREE.Vector3(0.0045, 0.034, 0.062) }, uBed: { value: new THREE.Vector3(0.50, 0.46, 0.34) }, uRia: { value: new THREE.Vector2(-1e6, -1e6 + 1) }, uWindK: { value: 0.4 }, uReflect: { value: reflect }, uReflectOn: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) },
+        ...CARENE, uHull: { value: [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4()] }, uHullC: { value: Array.from({ length: 6 }, () => new THREE.Vector3()) }, uHullN: { value: 0 }, uFoamT: { value: foamTexture(r) }, uPaint: { value: new THREE.Color('#e4492a').multiplyScalar(0.62) }, uTop: { value: new THREE.Color('#12303f') }, uNight: { value: 0 }, uMoon: { value: new THREE.Vector3(-0.45, 0.62, 0.5).normalize() }, uRain: { value: 0 }, uLow: { value: 0 } },
       vertexShader: /* glsl */`
         #include <common>
         #include <shadowmap_pars_vertex>
@@ -77,13 +70,13 @@ export class Ocean {
         #include <shadowmap_pars_fragment>
         #include <shadowmask_pars_fragment>
         in vec2 vP; in vec3 vW; in float vAmp; in float vH; out vec4 o;
-        ${SKY_READ} ${AERIAL} ${HASH} ${HULL_GLSL} ${FOAM_GLSL}
-        uniform sampler2D uS[4]; uniform sampler2D uGust, uShelter, uWake, uWakeB, uDepth, uReflect; uniform vec3 uHullC[6], uPaint, uTop; uniform vec4 uWakeBox; uniform vec2 uGustOff, uRes; uniform float uGustAmp, uWorld, uTime, uWindK, uReflectOn, uNight, uRain; uniform vec3 uSunDir, uSunCol, uAmb, uMoon; uniform mat4 uHull[6]; uniform int uHullN;
+        ${SKY_READ} ${AERIAL} ${HASH} ${CARENE_GLSL} ${FOAM_GLSL}
+        uniform sampler2D uS[4]; uniform sampler2D uGust, uShelter, uWake, uWakeB, uDepth, uReflect; uniform vec3 uHullC[6], uPaint, uTop, uK, uDeep, uBed; uniform vec2 uRia; uniform vec4 uWakeBox; uniform vec2 uGustOff, uRes; uniform float uGustAmp, uWorld, uTime, uWindK, uReflectOn, uNight, uRain; uniform vec3 uSunDir, uSunCol, uAmb, uMoon; uniform mat4 uHull[6]; uniform int uHullN;
         void main(){
           vec3 V = cameraPosition - vW; float dist = length(V); V /= dist;
           float edge = 9.0, edgeV = 0.0, edgeS = 0.0; vec3 hq = vec3(99.0); // coque voisine : découpe, contact
-          if (dist < 260.0) for (int i = 0; i < 6; i++){ if (i >= uHullN) break; vec2 dc = vW.xz - uHullC[i].xy; if (dot(dc, dc) > 42.0) continue; vec3 q = (uHull[i] * vec4(vW, 1.0)).xyz; float s = hullS(q), e = hullSide(q, s);
-            if (s > 0.0 && s < 0.995 && e < -0.02 && q.y > -0.6) discard; e = max(e, max(-s, s - 1.0) * 9.3); if (e < edge){ edge = e; edgeV = uHullC[i].z; edgeS = s; } if (i == 0) hq = q; }
+          if (dist < 260.0) for (int i = 0; i < 6; i++){ if (i >= uHullN) break; vec2 dc = vW.xz - uHullC[i].xy; if (dot(dc, dc) > uH3.z * uH3.z) continue; vec3 q = (uHull[i] * vec4(vW, 1.0)).xyz; float s = hullS(q), e = hullSide(q, s);
+            if (s > 0.0 && s < 0.995 && e < -0.02 && q.y > -1.15 * uH0.w) discard; e = max(e, max(-s, s - 1.0) * uH0.y); if (e < edge){ edge = e; edgeV = uHullC[i].z; edgeS = s; } if (i == 0) hq = q; }
           float gust = (texture(uGust, (vP - uGustOff) / 1500.0).r - 0.42) * 2.1 + (texture(uGust, (vP - uGustOff) / 1500.0).b - 0.5) * 0.35;
           float shel = texture(uShelter, vP / uWorld + 0.5).r; float w = clamp(uWindK * (1.0 + 1.5 * uGustAmp * gust) * shel, 0.0, 1.6);
           vec4 s0 = texture(uS[0], vP / 389.0), s1 = texture(uS[1], vP / 97.0), s2 = texture(uS[2], vP / 23.0), s3 = texture(uS[3], vP / 5.3);
@@ -112,11 +105,11 @@ export class Ocean {
           // couleur propre : bleu profond au large, turquoise sur les petits fonds, crêtes translucides
           float dep = texture(uDepth, vP / uWorld + 0.5).r * 60.0; if (max(abs(vP.x), abs(vP.y)) > uWorld * 0.498) dep = 60.0; dep = max(dep + vH * 0.5, 0.0);
           vec3 lum = uAmb * 1.15 + uSunCol * max(L.y, 0.0) * 2.1 * mix(0.55, 1.0, sh);
-          vec3 K = vec3(0.36, 0.062, 0.040); float path = dep * (1.0 + 0.7 / max(V.y + 0.35, 0.35));
+          float ria = clamp((vP.y - uRia.x) / (uRia.y - uRia.x), 0.0, 1.0); vec3 K = mix(uK, vec3(0.62, 0.36, 0.52), ria); float path = dep * (1.0 + 0.7 / max(V.y + 0.35, 0.35));
           vec3 bed = vec3(0.1, 0.12, 0.08); float caus = 1.0;
-          if (dep < 24.0) { float posi = smoothstep(0.42, 0.60, fbm(vP / 46.0) + 0.12 * smoothstep(3.0, 9.0, dep)); bed = mix(vec3(0.50, 0.46, 0.34), vec3(0.055, 0.085, 0.050), posi * smoothstep(1.2, 3.0, dep)); }
+          if (dep < 24.0) { float posi = smoothstep(0.42, 0.60, fbm(vP / 46.0) + 0.12 * smoothstep(3.0, 9.0, dep)); bed = mix(mix(uBed, vec3(0.21, 0.19, 0.13), ria), vec3(0.055, 0.085, 0.050), posi * smoothstep(1.2, 3.0, dep) * (1.0 - ria)); }
           if (dep < 9.0 && dist < 220.0) { float cb = min(texture(uFoamT, vP * 0.07 + n.xz * 0.24 + uTime * 0.011).a, texture(uFoamT, vP * 0.083 - n.zx * 0.2 - uTime * 0.013).a); caus = 1.0 + 0.55 * smoothstep(9.0, 0.6, dep) * smoothstep(220.0, 90.0, dist) * (cb * 3.4 - 0.45); }
-          vec3 deep = vec3(0.0045, 0.034, 0.062); vec3 body = deep * (1.0 - exp(-K * path)) + bed * caus * exp(-K * path) * 0.42; body += vec3(0.0, 0.021, 0.022) * exp(-dep * 0.05);
+          vec3 deep = mix(uDeep, vec3(0.020, 0.036, 0.022), ria); vec3 body = deep * (1.0 - exp(-K * path)) + bed * caus * exp(-K * path) * 0.42; body += mix(vec3(0.0, 0.021, 0.022), vec3(0.006, 0.014, 0.008), ria) * exp(-dep * 0.05);
           float crest = clamp(vH * 0.55 + 0.25, 0.0, 1.6) * vAmp; float back = pow(max(dot(V, -normalize(L + n * 0.35)), 0.0), 3.0);
           vec3 sss = vec3(0.012, 0.115, 0.095) * uSunCol * crest * (back * 2.6 + 0.16 * pow(max(1.0 - nv, 0.0), 2.0)) * sh; body = body * lum * occ + sss * 1.7 + vec3(0.03, 0.115, 0.112) * turb * (0.45 + 0.9 * texture(uFoamT, vP / 9.0).b) * lum * 0.62;
           ${UNDER}
@@ -138,6 +131,8 @@ export class Ocean {
     this.sea.forEach((c, i) => { const u = this.spectra[i].uniforms; u.uW.value = Array.from({ length: c.count }, (_, k) => new THREE.Vector4(...c.data.slice(k * 4, k * 4 + 4))); u.uO.value = Array.from(c.omega); u.uFoam.value = i === 0 ? foam + 0.1 : foam; });
   }
   get foam(): THREE.Texture { return this.mat.uniforms.uFoamT.value; }
+  /** Fonds et couleur de l'eau de la zone. */
+  setWorld(t: Terrain, w: Zone['water']) { const u = this.mat.uniforms, old = u.uDepth.value as THREE.Texture | null; old?.dispose(); u.uDepth.value = depthTexture(t); this.shared.uWorld.value = t.info.size; (u.uK.value as THREE.Vector3).fromArray(w.K); (u.uDeep.value as THREE.Vector3).fromArray(w.deep); (u.uBed.value as THREE.Vector3).fromArray(w.bed); (u.uRia.value as THREE.Vector2).fromArray(w.ria); }
   shelterChanged() { this.shelterTex.needsUpdate = true; }
   update(t: number, dt: number, cam: THREE.Camera, wind: Wind) {
     const f = this.flip, g = f ^ 1; this.flip = g;

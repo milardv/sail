@@ -1,4 +1,5 @@
 import type { SkySetup } from '../world/sky.ts';
+import type { Zone, ZoneId } from '../zones.ts';
 import { DEG, KT, wrap360 } from './math.ts';
 
 export interface Weather {
@@ -19,7 +20,23 @@ export const WEATHERS: Weather[] = [
   { id: 'nuit', name: 'Nuit claire', line: 'Sud-ouest, 9 nœuds', kt: 9, dir: 225, gust: 0.16, shift: 0.09, fetch: 12, swell: [0.3, 6, 220], sky: { cover: 0.16, dense: 0.4, cirrus: 0.2, haze: 0.12, base: 1500 }, hour: 22.6, rain: 0, squalls: false, hpa: 1019, temp: 19,
     why: 'La nuit, la terre se refroidit et la brise s’inverse près de la côte : un souffle léger descend des collines vers la mer, la brise de terre. Au large, le vent du sud-ouest tient encore.', advice: 'Repère-toi aux feux : chaque phare a sa couleur, son rythme et sa période. Planier : un éclat blanc toutes les 5 secondes.', systems: [{ t: 'A', x: 44, y: 60, p: 1024, r: 70 }] },
 ];
-export const weather = (id: string) => WEATHERS.find(w => w.id === id) ?? WEATHERS[0];
+/** Les mêmes grands types de temps, vus de la côte sud du Finistère. */
+export const WEATHERS_AVEN: Weather[] = [
+  { id: 'brise', name: 'Brise de mer', line: 'Sud-ouest, 12 nœuds', kt: 12, dir: 222, gust: 0.17, shift: 0.09, fetch: 16, swell: [0.45, 9, 240], sky: { cover: 0.30, dense: 0.42, cirrus: 0.4, haze: 0.18, base: 1300 }, hour: 17.2, rain: 0, squalls: false, hpa: 1021, temp: 22,
+    why: 'Beau temps d’été. Les landes chauffent, l’air monte, et l’air frais de l’Atlantique entre dans les terres. Dans l’Aven, il suit la vallée : on remonte la rivière vent arrière, on la redescend en tirant des bords.', advice: 'Toute la toile. Garde de l’eau sous la quille : le chenal de l’Aven est étroit, les vasières commencent dès les rives.', systems: [{ t: 'A', x: 22, y: 46, p: 1026, r: 66 }] },
+  { id: 'suroit', name: 'Suroît', line: 'Sud-ouest, 24 nœuds, bruine', kt: 24, dir: 228, gust: 0.26, shift: 0.08, fetch: 120, swell: [1.9, 10, 245], sky: { cover: 0.90, dense: 0.7, cirrus: 0.5, haze: 0.5, base: 650 }, hour: 14, rain: 0.35, squalls: false, hpa: 1001, temp: 16,
+    why: 'Une dépression passe au large de l’Irlande. Devant son front, le vent de sud-ouest apporte l’air doux et mouillé de l’Atlantique, et une houle qui a traversé l’océan.', advice: 'Un ou deux ris, génois réduit. La houle se lève devant Raguenez et sur les hauts-fonds. L’Aven, lui, reste un abri.', systems: [{ t: 'D', x: 26, y: 16, p: 984, r: 48 }, { t: 'A', x: 40, y: 88, p: 1028, r: 50 }] },
+  { id: 'nordet', name: 'Nordet', line: 'Nord-est, 17 nœuds, ciel lavé', kt: 17, dir: 48, gust: 0.30, shift: 0.11, fetch: 10, swell: [0.5, 9, 250], sky: { cover: 0.10, dense: 0.4, cirrus: 0.2, haze: 0.03, base: 1700 }, hour: 18.4, rain: 0, squalls: false, hpa: 1029, temp: 18,
+    why: 'Un anticyclone s’installe sur les îles Britanniques. Le vent vient de la terre : air sec, lumière très claire, mer plate le long de la côte, rafales au débouché des vallées.', advice: 'Un ris si tu pars au large. Longe la côte : l’eau y est lisse et le vent régulier dès qu’on s’écarte des arbres.', systems: [{ t: 'A', x: 44, y: 16, p: 1036, r: 60 }] },
+  { id: 'calmaven', name: 'Petit matin', line: 'Variable sud, 5 nœuds', kt: 5, dir: 190, gust: 0.45, shift: 0.32, fetch: 4, swell: [0.35, 10, 245], sky: { cover: 0.22, dense: 0.3, cirrus: 0.8, haze: 0.55, base: 1500 }, hour: 8.2, rain: 0, squalls: false, hpa: 1025, temp: 15,
+    why: 'Peu d’écart de pression, une nuit fraîche : un reste de brume traîne sur la rivière. Le vent n’est qu’une veine ici et là, visible en plaques sombres.', advice: 'Cherche les risées, garde de la vitesse, bouge à peine la barre. Le moteur dépanne sous les arbres.', systems: [{ t: 'A', x: 40, y: 46, p: 1027, r: 92 }] },
+  { id: 'grains', name: 'Ciel de traîne', line: 'Ouest-nord-ouest, 16 nœuds, grains', kt: 16, dir: 292, gust: 0.32, shift: 0.15, fetch: 24, swell: [1.4, 10, 260], sky: { cover: 0.56, dense: 0.95, cirrus: 0.2, haze: 0.06, base: 850 }, hour: 19, rain: 0, squalls: true, hpa: 1008, temp: 15,
+    why: 'Le front est passé. L’air froid qui le suit bourgeonne au-dessus de la mer plus chaude : grandes éclaircies, puis un grain, avec du vent d’un coup et une averse.', advice: 'Surveille le nuage noir au vent et réduis avant lui. Après, le vent mollit et la lumière est superbe.', systems: [{ t: 'D', x: 64, y: 14, p: 986, r: 46 }, { t: 'A', x: 16, y: 78, p: 1027, r: 50 }] },
+  { id: 'nuitaven', name: 'Nuit claire', line: 'Ouest, 9 nœuds', kt: 9, dir: 265, gust: 0.15, shift: 0.09, fetch: 12, swell: [0.5, 9, 245], sky: { cover: 0.15, dense: 0.4, cirrus: 0.2, haze: 0.12, base: 1400 }, hour: 23.2, rain: 0, squalls: false, hpa: 1020, temp: 15,
+    why: 'La terre refroidit vite sous un ciel dégagé et la brise de mer s’éteint. Au large, un petit vent d’ouest tient encore.', advice: 'Repère-toi au feu de Port Manec’h : il marque l’entrée de l’Aven et du Bélon.', systems: [{ t: 'A', x: 34, y: 58, p: 1024, r: 72 }] },
+];
+export const weathersOf = (z: ZoneId) => z === 'aven' ? WEATHERS_AVEN : WEATHERS;
+export const weather = (id: string) => WEATHERS.find(w => w.id === id) ?? WEATHERS_AVEN.find(w => w.id === id) ?? WEATHERS[0];
 
 const BF = [1, 4, 7, 11, 17, 22, 28, 34, 41, 48, 56, 64]; export const BEAUFORT = ['Calme', 'Très légère brise', 'Légère brise', 'Petite brise', 'Jolie brise', 'Bonne brise', 'Vent frais', 'Grand frais', 'Coup de vent', 'Fort coup de vent', 'Tempête', 'Violente tempête', 'Ouragan'];
 export const beaufort = (kt: number) => { const i = BF.findIndex(v => kt < v); return i < 0 ? 12 : i; };
@@ -28,11 +45,11 @@ export const compassName = (deg: number) => ROSE[Math.round(wrap360(deg) / 22.5)
 export const seaState = (h: number) => h < 0.1 ? 'calme' : h < 0.5 ? 'belle' : h < 1.25 ? 'peu agitée' : h < 2.5 ? 'agitée' : 'forte';
 export const seaOf = (w: Weather) => ({ wind: w.kt * KT, windDir: w.dir * DEG, fetch: w.fetch, swellHeight: w.swell[0], swellPeriod: w.swell[1], swellDir: w.swell[2] * DEG });
 
-/** Le temps qu'il fait réellement à Marseille, si le réseau répond. */
-export async function liveWeather(): Promise<Weather | null> {
+/** Le temps qu'il fait réellement dans la zone, si le réseau répond. */
+export async function liveWeather(z: Zone): Promise<Weather | null> {
   try {
-    const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=43.27&longitude=5.30&current=temperature_2m,precipitation,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=kn&timezone=Europe%2FParis', { signal: AbortSignal.timeout(6000) }); const c = (await r.json()).current; if (!c || !Number.isFinite(c.wind_speed_10m)) return null;
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${z.live.lat}&longitude=${z.live.lon}&current=temperature_2m,precipitation,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=kn&timezone=Europe%2FParis`, { signal: AbortSignal.timeout(6000) }); const c = (await r.json()).current; if (!c || !Number.isFinite(c.wind_speed_10m)) return null;
     const kt = Math.max(2.5, Math.min(38, c.wind_speed_10m)), g = Math.max(0.12, Math.min(0.45, (c.wind_gusts_10m / Math.max(kt, 3) - 1) * 0.55)), d = new Date(c.time), cover = c.cloud_cover / 100, off = c.wind_direction_10m > 90 && c.wind_direction_10m < 270;
-    return { id: 'reel', name: 'Marseille, maintenant', line: `${compassName(c.wind_direction_10m)[0].toUpperCase()}${compassName(c.wind_direction_10m).slice(1)}, ${Math.round(kt)} nœuds`, kt, dir: c.wind_direction_10m, gust: g, shift: 0.1, fetch: off ? 40 : 13, swell: [off ? kt * 0.035 : 0.3, 6, c.wind_direction_10m], sky: { cover: Math.min(0.95, cover * 0.9 + 0.06), dense: 0.4 + 0.4 * cover, cirrus: 0.4, haze: 0.1 + 0.3 * cover, base: 1100 }, hour: d.getHours() + d.getMinutes() / 60, rain: Math.min(1, c.precipitation * 0.6), squalls: false, hpa: Math.round(c.pressure_msl), temp: Math.round(c.temperature_2m), why: 'Conditions relevées à l’instant par Open-Meteo pour la rade de Marseille.', advice: kt > 22 ? 'Réduis avant de partir.' : kt < 7 ? 'Petit temps : garde de la vitesse et cherche les risées.' : 'Belles conditions pour toute la toile.', systems: [{ t: 'A', x: 30, y: 50, p: Math.round(c.pressure_msl) + 6, r: 60 }] };
+    return { id: 'reel', name: z.live.name, line: `${compassName(c.wind_direction_10m)[0].toUpperCase()}${compassName(c.wind_direction_10m).slice(1)}, ${Math.round(kt)} nœuds`, kt, dir: c.wind_direction_10m, gust: g, shift: 0.1, fetch: off ? 40 : 13, swell: [off ? kt * 0.035 : 0.3, 6, c.wind_direction_10m], sky: { cover: Math.min(0.95, cover * 0.9 + 0.06), dense: 0.4 + 0.4 * cover, cirrus: 0.4, haze: 0.1 + 0.3 * cover, base: 1100 }, hour: d.getHours() + d.getMinutes() / 60, rain: Math.min(1, c.precipitation * 0.6), squalls: false, hpa: Math.round(c.pressure_msl), temp: Math.round(c.temperature_2m), why: `Conditions relevées à l’instant par Open-Meteo pour ${z.live.de}.`, advice: kt > 22 ? 'Réduis avant de partir.' : kt < 7 ? 'Petit temps : garde de la vitesse et cherche les risées.' : 'Belles conditions pour toute la toile.', systems: [{ t: 'A', x: 30, y: 50, p: Math.round(c.pressure_msl) + 6, r: 60 }] };
   } catch { return null; }
 }

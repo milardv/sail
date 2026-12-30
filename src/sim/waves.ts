@@ -87,8 +87,8 @@ export function sampleSea(sea: Cascade[], x: number, z: number, t: number, scale
 /** Points de la carène où l'on relève l'eau : sept couples de la quille, puis trois paires de bouchains. */
 export const STATIONS = 7, STATION_STEP = 1.3, CHINE = 1.15;
 export const stationX = (i: number) => (i - 3) * STATION_STEP;
-export interface HullSea { /** hauteur : 7 couples d'arrière en avant, puis tribord et bâbord aux couples 1, 3 et 5 */ h: Float64Array; /** vitesse verticale de l'eau aux 7 couples */ vy: Float64Array; vx: number; vz: number }
-export const hullSea = (): HullSea => ({ h: new Float64Array(STATIONS + 6), vy: new Float64Array(STATIONS), vx: 0, vz: 0 });
+export interface HullSea { /** hauteur : 7 couples d'arrière en avant, puis tribord et bâbord aux couples 1, 3 et 5 */ h: Float64Array; /** vitesse verticale de l'eau aux 7 couples */ vy: Float64Array; vx: number; vz: number; /** écart entre couples et demi-largeur des bouchains */ step: number; chine: number }
+export const hullSea = (): HullSea => ({ step: STATION_STEP, chine: CHINE, h: new Float64Array(STATIONS + 6), vy: new Float64Array(STATIONS), vx: 0, vz: 0 });
 const DX = new Float64Array(STATIONS + 6), DZ = new Float64Array(STATIONS + 6), GX = new Float64Array(STATIONS + 6), GZ = new Float64Array(STATIONS + 6);
 /** Relève toute la carène d'un coup : la phase tourne d'un couple au suivant, trois angles suffisent par onde. (fx, fz) : cap du bateau. */
 export function sampleHull(sea: Cascade[], x: number, z: number, fx: number, fz: number, t: number, scale: number, out: HullSea, levels = 2) {
@@ -96,7 +96,7 @@ export function sampleHull(sea: Cascade[], x: number, z: number, fx: number, fz:
   for (let c = 0; c < levels; c++) {
     const { data, omega, count } = sea[c];
     for (let i = 0, j = 0; i < count; i++, j += 4) {
-      const a = data[j + 2]; if (a < 2e-4) continue; const kx = data[j], kz = data[j + 1], w = omega[i], ik = G / (w * w), df = (kx * fx + kz * fz) * STATION_STEP, ds = (kz * fx - kx * fz) * CHINE, p0 = kx * x + kz * z - w * t + data[j + 3] - 3 * df;
+      const a = data[j + 2]; if (a < 2e-4) continue; const kx = data[j], kz = data[j + 1], w = omega[i], ik = G / (w * w), df = (kx * fx + kz * fz) * out.step, ds = (kz * fx - kx * fz) * out.chine, p0 = kx * x + kz * z - w * t + data[j + 3] - 3 * df;
       const cf = Math.cos(df), sf = Math.sin(df), cs = Math.cos(ds), ss = Math.sin(ds); let C = Math.cos(p0) * a, S = Math.sin(p0) * a;
       for (let n = 0; n < STATIONS; n++) { add(n, C, S, kx, kz, ik); vy[n] += w * S; if (n === 3) { vx += kx * ik * w * C; vz += kz * ik * w * C; } if (n & 1) { const m = STATIONS + n - 1; add(m, C * cs - S * ss, S * cs + C * ss, kx, kz, ik); add(m + 1, C * cs + S * ss, S * cs - C * ss, kx, kz, ik); } const q = C * cf - S * sf; S = S * cf + C * sf; C = q; }
     }

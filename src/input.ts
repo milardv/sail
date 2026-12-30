@@ -1,7 +1,7 @@
 import { clamp, ease } from './sim/math.ts';
 
-export type Action = 'camera' | 'map' | 'pause' | 'reef' | 'unreef' | 'furl' | 'unfurl' | 'jib' | 'time' | 'photo' | 'engine' | 'anchor' | 'crew' | 'hud' | 'ok' | 'auto';
-const KEYS: Record<string, Action> = { KeyV: 'camera', KeyC: 'camera', KeyM: 'map', Escape: 'pause', KeyP: 'pause', KeyR: 'reef', KeyT: 'unreef', KeyF: 'furl', KeyG: 'unfurl', Space: 'jib', KeyX: 'time', KeyK: 'photo', KeyN: 'engine', KeyJ: 'anchor', KeyB: 'crew', KeyH: 'auto', KeyU: 'hud', Enter: 'ok' };
+export type Action = 'camera' | 'map' | 'pause' | 'reef' | 'unreef' | 'furl' | 'unfurl' | 'jib' | 'time' | 'photo' | 'engine' | 'anchor' | 'crew' | 'hud' | 'ok' | 'auto' | 'spi';
+const KEYS: Record<string, Action> = { KeyV: 'camera', KeyC: 'camera', KeyM: 'map', Escape: 'pause', KeyP: 'pause', KeyR: 'reef', KeyT: 'unreef', KeyF: 'furl', KeyG: 'unfurl', Space: 'jib', KeyX: 'time', KeyK: 'photo', KeyN: 'engine', KeyJ: 'anchor', KeyB: 'crew', KeyH: 'auto', KeyU: 'hud', KeyY: 'spi', Enter: 'ok' };
 
 /** Clavier, souris, manette et tactile, ramenés à quelques axes. */
 export class Input {
