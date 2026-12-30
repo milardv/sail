@@ -1,13 +1,13 @@
 import { clamp, lerp, smooth } from './math.ts';
 
-export type ShipId = 'optimist' | 'laser' | 'hobie' | 'sloop' | 'cotre' | 'class40' | 'imoca' | 'goelette';
+export type ShipId = 'optimist' | 'laser' | 'hobie' | 'sloop' | 'cotre' | 'class40' | 'imoca' | 'goelette' | 'trimaran';
 type Table = readonly (readonly [number, number])[];
 /** Carène en formule, la même pour l'eau, le sillage, les embruns et le modèle. Repère du modèle : z vers l'arrière. */
 export interface Hull {
   /** z de l'étrave et longueur du bordé */ bow: number; len: number; /** demi-largeur à la flottaison et creux sous l'eau */ half: number; depth: number;
   /** galbe : exposants de la courbe, pincement du tableau et couple où il commence */ p: number; pw: number; nar: number; nar0: number;
   /** franc-bord devant et derrière, évasement, élancement de l'étrave */ fb0: number; fb1: number; flare: number; rake: number;
-  /** inclinaison du tableau : positif, le pont est plus court que la flottaison */ tail: number; /** écart entre l'axe et chaque coque (catamaran) */ off: number; /** largeur minimale de l'étrave : 0 pointue, 1 carrée */ blunt: number;
+  /** inclinaison du tableau : positif, le pont est plus court que la flottaison */ tail: number; /** écart entre l'axe et chaque coque (catamaran) */ off: number; /** trimaran : une coque au milieu, et les flotteurs relevés d'autant */ tri?: number; /** largeur minimale de l'étrave : 0 pointue, 1 carrée */ blunt: number;
   /** quille : haut, bas, puis bords avant et arrière en haut et en bas ; safran : haut, bas, avant, arrière */ keel: readonly number[]; rud: readonly number[];
 }
 export interface Ship {
@@ -29,6 +29,8 @@ const GZ0: Table = [[0, 0], [10, .235], [20, .455], [30, .63], [40, .74], [50, .
 const RR0: Table = [[0, 0], [.15, .0002], [.25, .0008], [.3, .0018], [.35, .0044], [.4, .0125], [.45, .035], [.5, .068], [.6, .112], [.8, .16], [1.1, .22]];
 const RRP: Table = [[0, 0], [.15, .0003], [.25, .0012], [.3, .0028], [.35, .007], [.4, .017], [.45, .033], [.5, .048], [.6, .064], [.8, .078], [1.1, .1], [1.6, .14], [2.4, .2]];
 const RRF: Table = [[0, 0], [.2, .0008], [.3, .003], [.4, .011], [.5, .021], [.6, .027], [.8, .034], [1.1, .046], [1.5, .068], [2.2, .11]];
+/** Coques très fines, longueur sur largeur de dix-huit : presque pas de bosse à franchir. */
+const RRT: Table = [[0, 0], [.2, .0005], [.3, .0016], [.4, .0045], [.5, .008], [.6, .011], [.8, .016], [1.1, .024], [1.5, .036], [2.2, .06]];
 const DINGHY: Table = [[0, 0], [8, .085], [16, .145], [28, .175], [42, .13], [56, .05], [66, -.02], [90, -.16], [130, -.24], [180, -.1]];
 const SPORT: Table = [[0, 0], [8, .5], [16, .92], [26, 1.22], [40, 1.36], [55, 1.28], [75, .92], [100, .4], [122, 0], [150, -.3], [180, 0]];
 
@@ -96,6 +98,14 @@ export const SHIPS: Record<ShipId, Ship> = {
     stall: 32, hike: 0, gz: [[0, 0], [10, .22], [20, .43], [30, .6], [40, .7], [55, .72], [75, .55], [95, .28], [115, 0], [150, -.25], [180, 0]], rr: RR0, heelOK: 18, reefs: 2, engine: true, foil: 0, capsize: false, up: 50, down: 152, pace: 1.3, jibName: 'Focs', spiName: '',
     hull: { bow: -15.2, len: 30.2, half: 3.35, depth: 1.75, p: 0.62, pw: 0.88, nar: 0.52, nar0: 0.55, fb0: 3.1, fb1: 2.0, flare: 0.2, rake: 1.1, tail: -2.4, off: 0, blunt: 0, keel: [-1.2, -3.4, -8.5, 11.4, -5.5, 11.2], rud: [-0.2, -3.3, 11.4, 12.9] },
     eye: [1.5, 4.1, 11.3], top: [1.5, 34, 6], fore: [1.2, 4.9, -11.5], far: 3, aim: 8,
+  },
+  trimaran: {
+    id: 'trimaran', name: 'Maxi-trimaran', type: 'Record de l’océan, 32 m', note: 'Trois coques, vingt-trois mètres de large, cinq cents mètres carrés de toile. Le flotteur au vent quitte l’eau, puis tout le bateau se lève : il va deux fois plus vite que le vent.', level: 'Hors normes', crew: 4,
+    loa: 32, lwl: 31.2, beam: 23, draft: 4.5, mass: 15500, main: 325, jib: 185, spi: 430, mastHeight: 36.6, boom: 12,
+    xMain: -3.4, xJib: 6.6, zMain: 15.5, zJib: 11.8, xKeel: -0.35, zKeel: -1.9, xRudder: -14.6, keelA: 7.0, span2: 24, rudA: 2.2, wet: 40, windage: 17,
+    stall: 17, hike: 0, gz: [[0, 0], [1.5, 2.6], [4, 6.2], [7, 8.8], [11, 9.6], [18, 9.4], [30, 8], [50, 5.4], [75, 2.4], [100, .8], [122, 0], [150, -.4], [180, 0]], rr: RRT, heelOK: 9, reefs: 2, engine: true, foil: 1, capsize: false, up: 48, down: 128, pace: 2.8, jibName: 'Trinquette', spiName: 'Gennaker',
+    hull: { bow: -16, len: 31.7, half: 0.86, depth: 0.78, p: 0.56, pw: 0.72, nar: 0.34, nar0: 0.6, fb0: 2.35, fb1: 1.8, flare: 0.34, rake: -0.5, tail: 0.35, off: 10.6, tri: 0.55, blunt: 0, keel: [0, 0, 0, 0, 0, 0], rud: [0.2, -2.3, 14.5, 15.1] },
+    eye: [0.95, 4.0, 8.3], top: [1.5, 39.5, 6.5], fore: [1.0, 3.9, -11.5], far: 3.1, aim: 8.6,
   },
 };
 export const SHIP_LIST = Object.values(SHIPS);

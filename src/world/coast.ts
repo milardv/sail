@@ -34,7 +34,7 @@ interface Chunk { i: number; j: number; cx: number; cz: number; land: boolean; l
 
 /** Relief réel découpé en dalles, photo aérienne IGN et roche calcaire procédurale de près. */
 export class Coast {
-  readonly group = new THREE.Group(); private chunks: Chunk[] = []; private base!: THREE.Texture; private mats: THREE.ShaderMaterial[] = []; private tiles = new Map<string, { tex: THREE.Texture | null; used: number }>();
+  readonly group = new THREE.Group(); private chunks: Chunk[] = []; private base = new THREE.Texture(); private mats: THREE.ShaderMaterial[] = []; private tiles = new Map<string, { tex: THREE.Texture | null; used: number }>();
   constructor(private t: Terrain, private sky: Sky, private url: (p: string) => string, private aniso: number, private rock: [number, number, number][], r: THREE.WebGLRenderer) {
     this.roc = [rockTexture(r, 'falaise'), rockTexture(r, 'sol')];
     const S = t.info.size / CH, m = (t.info.n - 1) / CH;
@@ -58,6 +58,7 @@ export class Coast {
   }
   sol(x: number, z: number) { const n = this.cote, i = Math.floor((x / this.t.info.size + 0.5) * n), j = Math.floor((z / this.t.info.size + 0.5) * n); return this.sols && i >= 0 && j >= 0 && i < n && j < n ? this.sols[j * n + i] : 0; }
   async load() {
+    if (!this.t.info.tiles.length) return; // pleine mer
     this.base = await this.texture('ortho/base.webp'); if (this.t.trees) this.lire(this.base.image as unknown as ImageBitmap);
     for (let k = 0; k < 64; k++) this.mats.push(new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, uniforms: { ...this.sky.read, uBase: { value: this.base }, uRoc: { value: this.roc[0].texture }, uSol: { value: this.roc[1].texture }, uTile: { value: this.base }, uHas: { value: 0 }, uTileBox: { value: new THREE.Vector4(k % 8, k >> 3, 0, 0) }, uWorld: { value: this.t.info.size }, uSunDir: { value: this.sky.sun }, uSunCol: { value: this.sky.sunColor }, uAmb: { value: this.sky.ambient }, uRock0: { value: new THREE.Vector3(...this.rock[0]) }, uRock1: { value: new THREE.Vector3(...this.rock[1]) }, uBleu: { value: this.t.trees ? 1 : 0 } },

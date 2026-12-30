@@ -106,10 +106,10 @@ export class Boat {
     // fausse panne : quand le vent passe par la chute, la voile finit par se retourner
     const byLee = mAf > 0 ? Math.atan2(-Math.sign(this.boom) * mAs, mAf) / DEG : 0, lee = smooth(16, 30, byLee);
     const tq = fm.n * 1.65 * R.boom / R.bm * (1 - lee) - Math.sign(this.boom) * lee * 0.5 * RHO_A * (mAf * mAf + mAs * mAs) * areaM * 1.5 * R.boom / R.bm + 60 * G * 1.3 * sh * Math.cos(this.boom) + flutter - this.boomV * (55 + 14 * this.aws * this.hoisted);
-    this.boomV += tq / I * dt; this.boom += this.boomV * dt;
+    const tenue = Math.abs(this.boom) > lim - 0.015; this.boomV += tq / I * dt; this.boom += this.boomV * dt;
     if (Math.abs(this.boom) > lim) {
       const hit = Math.abs(this.boomV), out = Math.sign(this.boom) === Math.sign(this.boomV);
-      if (out && hit > 0.9) this.events.push({ type: hit > 1.7 ? 'gybe' : 'boom', power: hit });
+      if (out && hit > 0.9 && !tenue) this.events.push({ type: hit > 1.7 ? 'gybe' : 'boom', power: hit });
       // une écoute que l'on borde ramène la bôme sans à-coup
       this.boom = Math.sign(this.boom) * Math.max(lim, Math.abs(this.boom) - 0.9 * dt);
       if (out) this.boomV *= -0.12;
@@ -214,7 +214,7 @@ export class Boat {
     const squat = clamp(Fn - 0.33, 0, 0.3) * 0.09 - this.drive * 2.6e-6 / (R.m * l) - 0.02 * sh * sh; const rise = SPEC.foil ? this.lifted * 0.55 : 0; let lift = 0, trim = 0, hit = 0;
     for (let i = 0; i < STATIONS; i++) {
       const x = stationX(i) * l, d = H.h[i] + rise * (1 + x * 0.03) - this.y - this.pitch * x, e = H.vy[i] - this.w - this.q * x + this.u * (this.pitch - slopeF) * 0.6; this.sunk[i] = d; this.entry[i] = e;
-      const dry = -0.40 * R.d, wet = d < dry ? dry : d > 0 ? d * (1 + FLARE[i] * Math.min(d, 1)) : d; let f = 15 * R.k * R.k * wet + (d > dry ? 3.2 * R.k : 0.4) * e;
+      const dry = -0.40 * R.d, wet = d < dry ? dry : d > 0 ? d * (1 + FLARE[i] * Math.min(d, 1)) : d; let f = 15 * R.k * R.k * wet + (d > dry ? 3.2 * R.k : 0.4) * e; if (d < dry) f -= Math.max(0, G + 15 * R.k * R.k * dry) * Math.min(1, (dry - d) / (0.35 * R.d)); // hors de l'eau, il retombe de tout son poids
       if (i > 3 && e > 0.6 && d > -0.35 && d < 0.7) { const p = FLARE[i] * (e - 0.6) ** 2; f += 5 * p; hit += p * PART[i]; } // l'étrave évasée tape
       lift += PART[i] * f; trim += PART[i] * x * f;
     }

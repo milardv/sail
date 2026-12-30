@@ -22,6 +22,8 @@ export class Terrain {
     if (trees) for (let r = 0, i = 0; r < n; r++) for (let c = 0, v = 0; c < n; c++, i++) trees[i] = v = v + trees[i] & 255;
     return new Terrain(info, h, trees);
   }
+  /** Pleine mer : un fond plat et trop profond pour la sonde. */
+  static deep(lat: number, lon: number) { const n = 257; return new Terrain({ size: 40960, n, lat0: lat, lon0: lon, mLat: 111180, mLon: 111320 * Math.cos(lat * Math.PI / 180), tiles: [], marks: [], places: [] }, new Int16Array(n * n).fill(-30000)); }
   /** Altitude en mètres, interpolée. */
   at(x: number, z: number) {
     const n = this.info.n, u = clamp((x + this.info.size / 2) / this.step, 0, n - 1.001), v = clamp((z + this.info.size / 2) / this.step, 0, n - 1.001);

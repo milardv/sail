@@ -5,7 +5,7 @@ import { G, rng } from './math.ts';
  * Le processeur (flottaison) et la carte graphique (surface) évaluent exactement les mêmes ondes.
  */
 export interface Cascade { size: number; count: number; /** kx, kz, amplitude, phase */ data: Float32Array; omega: Float32Array }
-export interface SeaState { wind: number; windDir: number; /** km */ fetch: number; swellHeight: number; swellPeriod: number; swellDir: number }
+export interface SeaState { wind: number; windDir: number; /** km */ fetch: number; swellHeight: number; swellPeriod: number; swellDir: number; /** océan ouvert : ondes plus longues, sur une tuile plus grande */ large?: boolean }
 
 export const CASCADES = [
   { size: 389, lmin: 24, lmax: 190, count: 44 },
@@ -13,6 +13,8 @@ export const CASCADES = [
   { size: 23, lmin: 1.05, lmax: 5.2, count: 44 },
   { size: 5.3, lmin: 0.17, lmax: 1.05, count: 44 },
 ] as const;
+/** Première nappe en pleine mer : la houle y mesure deux à quatre cents mètres d'une crête à l'autre. */
+export const OCEAN = { size: 1167, lmin: 24, lmax: 430, count: 44 } as const;
 export const CHOP = 0.82;
 
 /** JONSWAP en nombre d'onde, m² / (rad/m). */
@@ -28,15 +30,16 @@ export function buildSea(s: SeaState): Cascade[] {
   const toX = -Math.sin(s.windDir), toZ = Math.cos(s.windDir); // le vent vient de windDir
   const sx = -Math.sin(s.swellDir), sz = Math.cos(s.swellDir);
   const kSwell = (2 * Math.PI / s.swellPeriod) ** 2 / G;
-  return CASCADES.map((c, ci) => {
+  return CASCADES.map((q, ci) => {
+    const c = ci === 0 && s.large ? OCEAN : q;
     const r = rng(7919 + ci * 104729), data = new Float32Array(c.count * 4), omega = new Float32Array(c.count);
     const k0 = 2 * Math.PI / c.lmax, k1 = 2 * Math.PI / c.lmin, dk = 2 * Math.PI / c.size;
     for (let i = 0; i < c.count; i++) {
       const a = k0 * (k1 / k0) ** (i / c.count), b = k0 * (k1 / k0) ** ((i + 1) / c.count);
       const isSwell = ci === 0 && i % 5 === 2 && s.swellHeight > 0.02;
-      let k = a + (b - a) * r(), dx = toX, dz = toZ, spread = 0.55 + ci * 0.18, amp: number;
+      let k = a + (b - a) * r(), dx = toX, dz = toZ, spread = (s.large ? 0.34 : 0.55) + ci * 0.18, amp: number;
       if (isSwell) {
-        k = kSwell * (0.72 + 0.62 * r()); dx = sx; dz = sz; spread = 0.16;
+        k = kSwell * (s.large ? 0.80 + 0.46 * r() : 0.72 + 0.62 * r()); dx = sx; dz = sz; spread = 0.16;
         amp = s.swellHeight / 4 * Math.SQRT2 / Math.sqrt(9);
       } else {
         let e = 0; for (let j = 0; j < 6; j++) { const kk = a + (b - a) * (j + 0.5) / 6; e += jonswap(kk, s.wind, s.fetch) * (b - a) / 6; }
@@ -57,6 +60,17 @@ export function buildSea(s: SeaState): Cascade[] {
 export const significantHeight = (c: Cascade[]) => { let m = 0; for (const x of c) for (let i = 0; i < x.count; i++) m += x.data[i * 4 + 2] ** 2 / 2; return 4 * Math.sqrt(m); };
 
 export interface WaveSample { h: number; /** pentes dh/dx, dh/dz */ sx: number; sz: number; /** vitesse orbitale */ vx: number; vy: number; vz: number }
+
+/** Point de l'eau au repos qui se trouve en (x, z) à cet instant : les vagues déplacent aussi l'eau à l'horizontale. */
+export function restAt(sea: Cascade[], x: number, z: number, t: number, scale: number, levels = 2) {
+  let px = x, pz = z;
+  for (let it = 0; it < 3; it++) {
+    let ox = 0, oz = 0;
+    for (let c = 0; c < levels; c++) { const { data, omega, count } = sea[c]; for (let i = 0, j = 0; i < count; i++, j += 4) { const kx = data[j], kz = data[j + 1], s = Math.sin(kx * px + kz * pz - omega[i] * t + data[j + 3]) * data[j + 2] / Math.hypot(kx, kz); ox -= kx * s; oz -= kz * s; } }
+    px = x - ox * CHOP * scale; pz = z - oz * CHOP * scale;
+  }
+  return { x: px, z: pz };
+}
 
 /** Hauteur, pente et vitesse de l'eau en un point du monde (les deux premières cascades portent le bateau). */
 export function sampleSea(sea: Cascade[], x: number, z: number, t: number, scale: number, out: WaveSample, iterations = 2, levels = 2) {
@@ -92,7 +106,9 @@ export const hullSea = (): HullSea => ({ step: STATION_STEP, chine: CHINE, h: ne
 const DX = new Float64Array(STATIONS + 6), DZ = new Float64Array(STATIONS + 6), GX = new Float64Array(STATIONS + 6), GZ = new Float64Array(STATIONS + 6);
 /** Relève toute la carène d'un coup : la phase tourne d'un couple au suivant, trois angles suffisent par onde. (fx, fz) : cap du bateau. */
 export function sampleHull(sea: Cascade[], x: number, z: number, fx: number, fz: number, t: number, scale: number, out: HullSea, levels = 2) {
-  const h = out.h, vy = out.vy; h.fill(0); vy.fill(0); DX.fill(0); DZ.fill(0); GX.fill(0); GZ.fill(0); let vx = 0, vz = 0; const add = (n: number, C: number, S: number, kx: number, kz: number, ik: number) => { h[n] += C; GX[n] -= kx * S; GZ[n] -= kz * S; DX[n] -= kx * ik * S; DZ[n] -= kz * ik * S; };
+  const h = out.h, vy = out.vy; h.fill(0); vy.fill(0); DX.fill(0); DZ.fill(0); GX.fill(0); GZ.fill(0); let vx = 0, vz = 0;
+  // on part de l'eau au repos sous le milieu du bateau : la grande houle la déplace de plusieurs mètres
+  const o = restAt(sea, x, z, t, scale, levels), K = CHOP * Math.max(scale, 1e-3), dx = (x - o.x) / K, dz = (z - o.z) / K; x = o.x; z = o.z; const add = (n: number, C: number, S: number, kx: number, kz: number, ik: number) => { h[n] += C; GX[n] -= kx * S; GZ[n] -= kz * S; DX[n] -= kx * ik * S; DZ[n] -= kz * ik * S; };
   for (let c = 0; c < levels; c++) {
     const { data, omega, count } = sea[c];
     for (let i = 0, j = 0; i < count; i++, j += 4) {
@@ -101,5 +117,5 @@ export function sampleHull(sea: Cascade[], x: number, z: number, fx: number, fz:
       for (let n = 0; n < STATIONS; n++) { add(n, C, S, kx, kz, ik); vy[n] += w * S; if (n === 3) { vx += kx * ik * w * C; vz += kz * ik * w * C; } if (n & 1) { const m = STATIONS + n - 1; add(m, C * cs - S * ss, S * cs + C * ss, kx, kz, ik); add(m + 1, C * cs + S * ss, S * cs - C * ss, kx, kz, ik); } const q = C * cf - S * sf; S = S * cf + C * sf; C = q; }
     }
   }
-  for (let n = 0; n < h.length; n++) h[n] = scale * (h[n] - CHOP * scale * (DX[n] * GX[n] + DZ[n] * GZ[n])); for (let n = 0; n < STATIONS; n++) vy[n] *= scale; out.vx = vx * scale; out.vz = vz * scale; return out;
+  for (let n = 0; n < h.length; n++) h[n] = scale * (h[n] - CHOP * scale * ((DX[n] - dx) * GX[n] + (DZ[n] - dz) * GZ[n])); for (let n = 0; n < STATIONS; n++) vy[n] *= scale; out.vx = vx * scale; out.vz = vz * scale; return out;
 }

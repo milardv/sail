@@ -1,6 +1,6 @@
 # Grand Largue
 
-Simulateur et école de voile dans le navigateur, dans la rade de Marseille et sur la côte de Névez, jusqu'à Pont-Aven par la ria de l'Aven. Huit bateaux, de l'Optimist à la goélette de 32 m, le relief réel, un tuto à bord, quinze leçons, de la navigation libre, des régates et des traversées.
+Simulateur et école de voile dans le navigateur, dans la rade de Marseille et sur la côte de Névez, jusqu'à Pont-Aven par la ria de l'Aven, et en pleine mer dans la grande houle de l'Atlantique. Neuf bateaux, de l'Optimist au maxi-trimaran de 32 m, le relief réel, un tuto à bord, quinze leçons, de la navigation libre, des régates et des traversées.
 
 Jouer en ligne : https://milardv.github.io/sail/
 

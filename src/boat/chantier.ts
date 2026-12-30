@@ -5,7 +5,7 @@ import { freeboard, halfAt, type Hull, type Ship } from '../sim/ships.ts';
 import { at, box, cleat, coil, cyl, plain, rope, winch } from './fittings.ts';
 import { between, foilGeometry, Mesher, tube } from './shape.ts';
 
-type G = THREE.BufferGeometry; export type Coat = 'mat' | 'brillant' | 'metal' | 'verre' | 'teck' | 'corde' | 'filet';
+type G = THREE.BufferGeometry; export type Coat = 'mat' | 'brillant' | 'metal' | 'verre' | 'teck' | 'corde' | 'filet' | 'maille';
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 /** Pièces d'un bateau, rangées par matière et teintées au sommet pour tenir en quelques appels de dessin. */
 export class Bin {
@@ -23,8 +23,8 @@ function hullPoint(h: Hull, s: number, t: number): [number, number, number] {
 }
 /** Bordé complet, une coque ou deux, étrave carrée comprise. */
 export function hullOf(h: Hull): G {
-  const m = new Mesher(), S = 52, T = 28; for (const off of h.off ? [h.off, -h.off] : [0]) {
-    const rows: number[][] = []; for (const side of [1, -1]) for (let i = 0; i <= S; i++) { const row: number[] = [], s = Math.pow(i / S, 1.25); for (let j = 0; j <= T; j++) { const [x, y, z] = hullPoint(h, s, j / T); row.push(m.v(x * side + off, y, z, s, j / T)); } rows.push(row); if (i) { const a = rows[rows.length - 2]; for (let j = 0; j < T; j++) side > 0 ? m.quad(a[j], row[j], row[j + 1], a[j + 1]) : m.quad(row[j], a[j], a[j + 1], row[j + 1]); } }
+  const m = new Mesher(), S = 52, T = 28; for (const off of h.off ? h.tri ? [0, h.off, -h.off] : [h.off, -h.off] : [0]) { const haut = off && h.tri || 0;
+    const rows: number[][] = []; for (const side of [1, -1]) for (let i = 0; i <= S; i++) { const row: number[] = [], s = Math.pow(i / S, 1.25); for (let j = 0; j <= T; j++) { const [x, y, z] = hullPoint(h, s, j / T); row.push(m.v(x * side + off, y + haut, z, s, j / T)); } rows.push(row); if (i) { const a = rows[rows.length - 2]; for (let j = 0; j < T; j++) side > 0 ? m.quad(a[j], row[j], row[j + 1], a[j + 1]) : m.quad(row[j], a[j], a[j + 1], row[j + 1]); } }
     const cap = (R: number[], L: number[], flip: boolean) => { const v = (k: number) => m.v(m.p[k * 3], m.p[k * 3 + 1], m.p[k * 3 + 2]); for (let j = 0; j < T; j++) flip ? m.quad(v(L[j]), v(R[j]), v(R[j + 1]), v(L[j + 1])) : m.quad(v(R[j]), v(L[j]), v(L[j + 1]), v(R[j + 1])); }; cap(rows[S], rows[2 * S + 1], false); if (h.blunt) cap(rows[0], rows[S + 1], true);
   } return m.build(0);
 }

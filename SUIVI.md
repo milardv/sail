@@ -3,8 +3,8 @@
 En ligne : https://milardv.github.io/sail/, mis à jour à chaque push sur `main`.
 
 ## État au 30 décembre 2026
-- Tuto à bord (15 étapes, proposé à la première partie, passable, entrée propre dans le menu), école (15 leçons), navigation libre, régate, 6 traversées, carnet de bord, réglages : jouables de bout en bout.
-- Huit bateaux au choix, d'Optimist à goélette ; deux zones, Marseille et Névez avec la ria de l'Aven jusqu'à Pont-Aven.
+- Tuto à bord (15 étapes, proposé à la première partie, passable, entrée propre dans le menu), école (15 leçons), navigation libre, régate, 7 traversées, carnet de bord, réglages : jouables de bout en bout.
+- Neuf bateaux au choix, d'Optimist à maxi-trimaran ; trois zones, Marseille, Névez avec la ria de l'Aven jusqu'à Pont-Aven, et la pleine mer.
 - Croiseur du joueur détaillé dans `src/boat/fittings.ts` (accastillage, descente et intérieur, mouillage, gréement, marquages). Les adversaires gardent le modèle simple.
 - Téléphone : barre au pouce gauche, écoutes à glisser, tiroir « Manœuvres », voiles confiées à l'équipage hors école, installation sur l'écran d'accueil.
 
@@ -76,9 +76,17 @@ En ligne : https://milardv.github.io/sail/, mis à jour à chaque push sur `main
 - Faune (`betes.ts` les formes, `faune.ts` la vie) : Aven, goélands, cormorans, huîtriers, aigrettes, hérons, fous de Bassan, dauphins communs ; Marseille, gabians, cormorans, puffins, grands dauphins. Les oiseaux posés s'envolent à l'approche ; nom de l'espèce à la première rencontre, en navigation libre seulement. `game.faune.appelle()` fait venir les dauphins.
 - Coût : environ 1,3 ms de plus par image à Port Manec'h et Kerdruc. `node tools/postes.mjs 5198 "free:kerdruc:brise|1440|810|1" "maisons=game.city.group"` mesure un groupe.
 
+## Mise en scène, pleine mer et maxi-trimaran
+- Plan d'ouverture et titre au départ (`Game.ouvrir`, `.carton`), accueil et menus au même style ; en développement, ajouter `&film` à l'adresse pour les voir.
+- Vue « tour » (touche V) : la caméra tourne lentement autour du bateau, plus haut dans la houle. Exposition réduite à contre-jour.
+- Zone `large` (`src/zones.ts`) : aucun fichier de relief, fond à 3 000 m (`Terrain.deep`). Cinq météos dans `WEATHERS_LARGE`, creux de 3 à 10 m. Houle : cascade `OCEAN` dans `src/sim/waves.ts`.
+- Traversée `surf` « Surfer la grande houle ».
+- Trimaran : `tri` dans `Hull` relève les flotteurs (coque, eau contre la coque, embruns). Environ 15 nœuds au près, 29 au travers par 12 nœuds de vent.
+- Reste à voir : goélette difficile à tenir au portant dans le coup de vent.
+
 ## Adresses d'essai
 `?dev&go=lesson:virer`, `?dev&go=free:calanques:mistral&h=19`, `?dev&go=race:thermique`, `?dev&go=voyage:planier`, `?dev&go=tuto`, `?dev&go=free:kerdruc:brise&bateau=cotre`
-Bateaux : optimist, laser, hobie, sloop, cotre, class40, imoca, goelette.
+Bateaux : optimist, laser, hobie, sloop, cotre, class40, imoca, goelette, trimaran.
 
 ## Limites connues
 - Jamais essayé sur un vrai téléphone ni avec une vraie manette : seulement dans un téléphone émulé.

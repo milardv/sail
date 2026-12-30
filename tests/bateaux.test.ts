@@ -11,7 +11,7 @@ const sail = (id: ShipId, kt: number, twa: number, secs = 70) => { const b = new
 /** Vitesses attendues par 12 nœuds de vent : près, travers, grand largue. */
 const EXPECT: Record<Exclude<ShipId, 'sloop'>, [number, number][]> = {
   optimist: [[2, 4], [2.8, 5.5], [2.2, 5]], laser: [[3.2, 5.6], [5, 9], [4, 8.5]], hobie: [[4.5, 11], [9, 17], [7, 15]], cotre: [[4, 7], [6, 9], [5, 8.5]],
-  class40: [[6, 9], [8, 13], [8, 13]], imoca: [[7.5, 12], [11, 20], [11, 21]], goelette: [[5, 10], [7.5, 13], [6, 12]],
+  class40: [[6, 9], [8, 13], [8, 13]], imoca: [[7.5, 12], [11, 20], [11, 21]], goelette: [[5, 10], [7.5, 13], [6, 12]], trimaran: [[12, 22], [20, 34], [13, 32]],
 };
 for (const [id, want] of Object.entries(EXPECT) as [Exclude<ShipId, 'sloop'>, [number, number][]][]) test(`allures : ${SHIPS[id].name}`, () => {
   const rows: string[] = []; for (const kt of [6, 12, 20]) for (const a of [48, 90, 135, 170]) { const b = sail(id, kt, a); rows.push(`${kt}/${a}° ${(b.u / KT).toFixed(1)} nds gîte ${(b.heel / DEG).toFixed(0)}° dérive ${(b.leeway / DEG).toFixed(1)}° barre ${(b.helm * 32).toFixed(0)}°${b.spi ? ' spi' : ''}${b.capsized ? ' CHAVIRÉ' : ''}`); }
