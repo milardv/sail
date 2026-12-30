@@ -33,8 +33,8 @@ async function boot() {
   const go = (x: Go) => {
     if (x.type === 'resume') { game.paused = false; menu.hide(); hud.show(true); return; } if (x.type === 'restart') { if (last) go(last); return; }
     if (x.type === 'home') { log(); void game.cut(() => { game.clearScene(); game.running = false; game.paused = false; game.cinema = true; hud.show(false); rest(); menu.show('accueil'); game.audio.pad(true); }); return; }
-    // la première fois, le tuto d'abord ; « Quitter le tuto » mène droit à ce qui était demandé
-    if (!save.tuto && x.type !== 'tuto' && (!params.has('dev') || params.has('tuto')) && !(x.type === 'lesson' && x.l.quiz)) { go({ type: 'tuto', then: x }); return; }
+    // la première fois, le tuto d'abord ; « Quitter le tuto » mène droit à ce qui était demandé ; contempler n'en a pas besoin
+    if (!save.tuto && x.type !== 'tuto' && (!params.has('dev') || params.has('tuto')) && !(x.type === 'lesson' && x.l.quiz) && !(x.type === 'free' && x.zen)) { go({ type: 'tuto', then: x }); return; }
     last = x; menu.root.classList.add('part'); if (game.input.touch) handheld();
     if (x.type === 'lesson' && x.l.quiz) { menu.startQuiz(x.l, ok => { const st = ok === x.l.quiz!.length ? 3 : ok >= 3 ? 2 : 1; save.stars[x.l.id] = Math.max(save.stars[x.l.id] ?? 0, st); game.audio.star(); menu.lessonDone(x.l, st, x.l.quiz!.length - ok, learn(x.l.terms)); }); return; }
     void game.cut(async () => {
