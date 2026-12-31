@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildSea, CASCADES, CHOP, restAt, significantHeight, type Cascade, type SeaState } from '../sim/waves.ts';
+import { buildSea, CASCADES, restAt, significantHeight, type Cascade, type SeaState } from '../sim/waves.ts';
 import { Wind, type Terrain } from '../sim/world.ts';
 import { AERIAL, HASH, SKY_READ } from './glsl.ts';
 import { draw, pass } from './pass.ts';
@@ -27,13 +27,14 @@ export class Ocean {
     this.rts = CASCADES.map((_, i) => [mk(N[i]), mk(N[i])]);
     this.spectra = CASCADES.map((c, i) => pass(/* glsl */`
       layout(location = 0) out vec4 o0; layout(location = 1) out vec4 o1;
-      uniform vec4 uW[${c.count}]; uniform float uO[${c.count}]; uniform float uT, uDt, uFoam, uFlou, uL; uniform sampler2D uPrev;
+      uniform vec4 uW[${c.count}]; uniform float uO[${c.count}]; uniform float uT, uDt, uFoam, uFlou, uL, uChop, uRaide; uniform sampler2D uPrev;
       void main(){ vec2 x = vUv * uL; vec3 D = vec3(0.0); vec2 S = vec2(0.0); vec3 J = vec3(0.0);
         for (int i = 0; i < ${c.count}; i++){ vec4 w = uW[i]; vec2 k = w.xy; float p = dot(k, x) - uO[i] * uT + w.w, C = cos(p) * w.z, s = sin(p) * w.z, il = 1.0 / length(k); D += vec3(-k.x * il * s, C, -k.y * il * s); S -= k * s; J -= vec3(k.x * k.x, k.y * k.y, k.x * k.y) * il * C; }
-        J *= ${CHOP}; float jac = (1.0 + J.x) * (1.0 + J.y) - J.z * J.z;
+        J *= uChop; float jac = (1.0 + J.x) * (1.0 + J.y) - J.z * J.z;
         float f = texture(uPrev, vUv).z * exp(-uDt * ${i === 0 ? '0.22' : '0.5'}); f = max(f, smoothstep(uFoam, uFoam - uFlou, jac));
-        o0 = vec4(D.x * ${CHOP}, D.y, D.z * ${CHOP}, jac); o1 = vec4(S, f, dot(S, S)); }`,
-      { uL: { value: c.size }, uW: { value: [] }, uO: { value: [] }, uT: { value: 0 }, uDt: { value: 0.016 }, uFoam: { value: 0.5 }, uFlou: { value: 0.42 }, uPrev: { value: null } }));
+        if (uRaide > 0.0) S = mix(S, vec2((1.0 + J.y) * S.x - J.z * S.y, (1.0 + J.x) * S.y - J.z * S.x) / max(jac, 0.30), uRaide); // pente vraie d'une crête pincée
+        o0 = vec4(D.x * uChop, D.y, D.z * uChop, jac); o1 = vec4(S, f, dot(S, S)); }`,
+      { uL: { value: c.size }, uW: { value: [] }, uO: { value: [] }, uT: { value: 0 }, uDt: { value: 0.016 }, uFoam: { value: 0.5 }, uFlou: { value: 0.42 }, uChop: { value: 0.82 }, uRaide: { value: 0 }, uPrev: { value: null } }));
 
     this.gustTex = new THREE.DataTexture(wind.tex, Wind.n, Wind.n); this.gustTex.wrapS = this.gustTex.wrapT = THREE.RepeatWrapping; this.gustTex.magFilter = THREE.LinearFilter; this.gustTex.minFilter = THREE.LinearMipmapLinearFilter; this.gustTex.generateMipmaps = true; this.gustTex.needsUpdate = true;
     this.shelterTex = new THREE.DataTexture(wind.shelter, wind.shelterN, wind.shelterN); this.shelterTex.magFilter = this.shelterTex.minFilter = THREE.LinearFilter; this.shelterTex.needsUpdate = true;
@@ -115,11 +116,11 @@ export class Ocean {
           vec3 sss = vec3(0.012, 0.115, 0.095) * uSunCol * crest * (back * 2.6 + 0.16 * pow(max(1.0 - nv, 0.0), 2.0)) * sh; body = body * lum * occ + sss * mix(2.6, 1.5, ria) + vec3(0.03, 0.115, 0.112) * turb * (0.45 + 0.9 * texture(uFoamT, vP / 9.0).b) * lum * 0.62;
           ${UNDER}
           // écume : moutons, sillage, ressac
-          float cap = (s0.z * 0.75 + s1.z) * smoothstep(0.38, 0.72, w) * vAmp; if (uLarge > 0.0) { cap = (s0.z * 1.15 + s1.z * smoothstep(-0.6, 1.2, vH * uCreux)) * uLarge; float tr = smoothstep(1.0, 1.5, uWindK); if (tr > 0.0) { vec2 q = vec2(dot(vP, vec2(uVent.y, -uVent.x)), dot(vP, uVent)); float f = texture(uFoamT, vec2(q.x / 7.0 + 0.35 * sin(q.y / 23.0) / 7.0, q.y / 95.0)).b * 0.6 + texture(uFoamT, vec2(q.x / 17.0, q.y / 210.0)).b * 0.6; cap += tr * 0.30 * smoothstep(0.52, 0.90, f) * smoothstep(0.30, 0.70, fbm(vP / 90.0)) * 1.4; } } float shore = dep > 2.6 ? 0.0 : smoothstep(1.5, 0.05, dep - 0.25 * sin(uTime * 0.7 + fbm(vP / 14.0) * 9.0)) * (0.35 + 0.75 * vAmp) * (1.0 - 0.88 * ria);
+          float cap = (s0.z * 0.75 + s1.z) * smoothstep(0.38, 0.72, w) * vAmp; if (uLarge > 0.0) { float dur = smoothstep(1.2, 1.5, uWindK); cap = (s0.z * mix(1.15, 0.34 + 1.05 * smoothstep(0.34, 0.62, fbm(vP / 58.0)), dur) + s1.z * smoothstep(-0.6, 1.2, vH * uCreux)) * uLarge; float tr = smoothstep(1.0, 1.5, uWindK); if (tr > 0.0) { vec2 q = vec2(dot(vP, vec2(uVent.y, -uVent.x)), dot(vP, uVent)); float f = texture(uFoamT, vec2(q.x / 7.0 + 0.35 * sin(q.y / 23.0) / 7.0, q.y / 95.0)).b * 0.6 + texture(uFoamT, vec2(q.x / 17.0, q.y / 210.0)).b * 0.6; cap += tr * 0.30 * smoothstep(0.52, 0.90, f) * smoothstep(0.30, 0.70, fbm(vP / 90.0)) * 1.4; } } float shore = dep > 2.6 ? 0.0 : smoothstep(1.5, 0.05, dep - 0.25 * sin(uTime * 0.7 + fbm(vP / 14.0) * 9.0)) * (0.35 + 0.75 * vAmp) * (1.0 - 0.88 * ria);
           float fa = clamp(cap * 0.95 + wakeF + shore * 0.8, 0.0, 1.0);
           // liseré d'écume que la coque entretient en avançant
           float rim = 0.0; if (edge < 0.9) { float jit = texture(uFoamT, vP / 1.7).b; float sp = clamp(edgeV / 3.2, 0.0, 1.6); rim = smoothstep((0.05 + 0.42 * sp * jit) * (1.0 + 0.9 * smoothstep(0.45, 0.05, edgeS) * sp), 0.0, edge) * (0.22 + 0.62 * sp); fa = max(fa, clamp(rim * (0.55 + 0.7 * jit), 0.0, 1.0)); }
-          fa = min(fa, 0.84); float foam = 0.0, relief = 0.5; if (fa > 0.01) { vec2 fp = vP + s1.xy * 0.5 + s2.xy * 0.25; foam = foamAt(fp, fa, relief); if (dist < 40.0) { vec2 ld = normalize(L.xz + 1e-4) * 0.05; relief += (relief - texture(uFoamT, (fp + ld) / 5.3).r * 0.434 - texture(uFoamT, mat2(0.78, 0.63, -0.63, 0.78) * (fp + ld) / 1.9 + 0.31).r * 0.266 - 0.15) * 1.5 * smoothstep(40.0, 15.0, dist); relief = clamp(relief, 0.0, 1.3); } foam = mix(fa * fa * 0.75, foam, smoothstep(260.0, 60.0, dist)); }
+          fa = min(fa, 0.84); float foam = 0.0, relief = 0.5; if (fa > 0.01) { vec2 fp = vP + s1.xy * 0.5 + s2.xy * 0.25; foam = foamAt(fp, fa, relief); if (dist < 40.0) { vec2 ld = normalize(L.xz + 1e-4) * 0.05; relief += (relief - texture(uFoamT, (fp + ld) / 5.3).r * 0.434 - texture(uFoamT, mat2(0.78, 0.63, -0.63, 0.78) * (fp + ld) / 1.9 + 0.31).r * 0.266 - 0.15) * 1.5 * smoothstep(40.0, 15.0, dist); relief = clamp(relief, 0.0, 1.3); } foam = mix(mix(fa * fa * 0.75, fa * (0.30 + 0.62 * fa), uLarge * smoothstep(1.2, 1.5, uWindK)), foam, smoothstep(260.0, 60.0, dist)); }
           vec3 col = mix(body, refl, F) + spec * (1.0 - foam); vec3 fc = mix(vec3(0.50, 0.70, 0.72), vec3(0.90, 0.92, 0.92), smoothstep(0.15, 0.75, foam * (0.4 + 0.6 * fa))) * (uAmb * 0.85 + uSunCol * (0.25 + 0.75 * max(dot(n, L), 0.0)) * 1.05 * sh) * (0.70 + 0.42 * relief) * mix(1.0, occ, 0.5);
           col = mix(col, fc, foam * 0.94); o = vec4(aerial(col, vW, cameraPosition), 1.0);
         }`,
@@ -127,11 +128,12 @@ export class Ocean {
     this.mesh = new THREE.Mesh(polarGrid(light), this.mat); this.mesh.frustumCulled = false; this.mesh.receiveShadow = true; this.mesh.renderOrder = 2;
   }
 
+  /** cambrure où la crête part au vent : seuil et passage */ casse: [number, number] = [0.5, 0.3];
   setSea(s: SeaState) {
     this.sea = buildSea(s); const L = this.sea[0].size, n = s.large ? 2 * N[0] : N[0]; (this.shared.uL0.value as THREE.Vector2).set(L, L / n); this.spectra[0].uniforms.uL.value = L; if (this.rts[0][0].width !== n) this.rts[0].forEach(t => t.setSize(n, n)); this.mat.uniforms.uCreux.value = Math.min(1, 2.2 / significantHeight(this.sea)); const kt = s.wind / 0.5144; const foam = Math.max(0.05, Math.min(0.72, 0.16 + kt * 0.0205));
-    this.sea.forEach((c, i) => { const u = this.spectra[i].uniforms; u.uW.value = Array.from({ length: c.count }, (_, k) => new THREE.Vector4(...c.data.slice(k * 4, k * 4 + 4))); u.uO.value = Array.from(c.omega); u.uFoam.value = i === 0 ? foam + 0.1 : foam; u.uFlou.value = 0.42; });
+    this.sea.forEach((c, i) => { const u = this.spectra[i].uniforms; u.uW.value = Array.from({ length: c.count }, (_, k) => new THREE.Vector4(...c.data.slice(k * 4, k * 4 + 4))); u.uO.value = Array.from(c.omega); u.uFoam.value = i === 0 ? foam + 0.1 : foam; u.uFlou.value = 0.42; u.uChop.value = c.chop; u.uRaide.value = s.large && i < 2 ? 1 : 0; });
     // au large, les longues crêtes déferlent : le seuil suit la cambrure de la mer du jour
-    const U = this.mat.uniforms; U.uLarge.value = s.large ? Math.min(1, Math.max(0, (kt - 9) / 12)) : 0; (U.uVent.value as THREE.Vector2).set(-Math.sin(s.windDir), Math.cos(s.windDir)); if (s.large) { const c = this.sea[0]; let v = 0; for (let i = 0; i < c.count; i++) v += (Math.hypot(c.data[i * 4], c.data[i * 4 + 1]) * c.data[i * 4 + 2]) ** 2 / 2; const e = CHOP * Math.sqrt(v), u = this.spectra[0].uniforms; u.uFoam.value = 1 - e * Math.max(1.05, 2.5 - kt * 0.036); u.uFlou.value = e * 1.5; }
+    const U = this.mat.uniforms; U.uLarge.value = s.large ? Math.min(1, Math.max(0, (kt - 9) / 12)) : 0; (U.uVent.value as THREE.Vector2).set(-Math.sin(s.windDir), Math.cos(s.windDir)); if (s.large) { const c = this.sea[0]; let v = 0; for (let i = 0; i < c.count; i++) v += (Math.hypot(c.data[i * 4], c.data[i * 4 + 1]) * c.data[i * 4 + 2]) ** 2 / 2; const e = c.chop * Math.sqrt(v), u = this.spectra[0].uniforms; u.uFoam.value = 1 - e * Math.max(1.0, 2.5 - kt * 0.036); u.uFlou.value = e * (kt > 38 ? Math.max(0.95, 1.5 - (kt - 38) * 0.055) : 1.5); this.casse = [1 - e * 1.1, e * 1.1]; }
   }
   get foam(): THREE.Texture { return this.mat.uniforms.uFoamT.value; }
   /** Fonds et couleur de l'eau de la zone. */

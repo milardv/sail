@@ -79,7 +79,9 @@ En ligne : https://milardv.github.io/sail/, mis à jour à chaque push sur `main
 ## Mise en scène, pleine mer et maxi-trimaran
 - Plan d'ouverture et titre au départ (`Game.ouvrir`, `.carton`), accueil et menus au même style ; en développement, ajouter `&film` à l'adresse pour les voir.
 - Vue « tour » (touche V) : la caméra tourne lentement autour du bateau, plus haut dans la houle. Exposition réduite à contre-jour.
-- Zone `large` (`src/zones.ts`) : aucun fichier de relief, fond à 3 000 m (`Terrain.deep`). Cinq météos dans `WEATHERS_LARGE`, creux de 3 à 10 m. Houle : cascade `OCEAN` dans `src/sim/waves.ts`.
+- Zone `large` (`src/zones.ts`) : aucun fichier de relief, fond à 3 000 m (`Terrain.deep`). Six météos dans `WEATHERS_LARGE`, creux de 3 à 18 m. Houle : cascade `OCEAN` dans `src/sim/waves.ts`.
+- Tempête de nord-ouest (`tempete`), façon mer du Nord : vagues raides et serrées. `chop` pince les crêtes au large (bateau, shader et `sampleHull` lisent la même valeur) ; poudrin arraché aux crêtes dans `src/world/poudrin.ts` ; plafond sombre par `lourd` dans le ciel. Les dériveurs y chavirent.
+- Effet de vitesse (`Game.filer`) : à l'accélération, focale plus large, caméra distancée puis qui rattrape, bords filés (`elan` dans `post.ts`, absent au réglage téléphone). Plus doux au doigt, réglage « Effet de vitesse ».
 - Traversée `surf` « Surfer la grande houle ».
 - Trimaran : `tri` dans `Hull` relève les flotteurs (coque, eau contre la coque, embruns). Environ 15 nœuds au près, 29 au travers par 12 nœuds de vent.
 - Reste à voir : goélette difficile à tenir au portant dans le coup de vent.

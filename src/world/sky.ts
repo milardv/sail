@@ -4,7 +4,7 @@ import { clamp, DEG, lerp, rng, smooth } from '../sim/math.ts';
 import { HASH, SKY_MAP, SKY_READ } from './glsl.ts';
 import { draw, pass } from './pass.ts';
 
-export interface SkySetup { /** 0..1 */ cover: number; /** épaisseur 0..1 */ dense: number; cirrus: number; /** 0 air pur, 1 brumeux */ haze: number; base: number }
+export interface SkySetup { /** 0..1 */ cover: number; /** épaisseur 0..1 */ dense: number; cirrus: number; /** 0 air pur, 1 brumeux */ haze: number; base: number; /** plafond sombre et déchiré, 0..1 */ lourd?: number }
 
 const ATMO = /* glsl */`
 const float RE = 6360e3, RA = 6420e3; const vec3 BR = vec3(5.8e-6, 13.5e-6, 33.1e-6);
@@ -42,7 +42,7 @@ export class Sky {
     this.read = { uSkyA: { value: this.rt[0].texture }, uSkyB: { value: this.rt[0].texture }, uSkyMix: { value: 0 }, uHaze: { value: 2.5e-5 }, /** lumière sur le relief, côté du monde, vrai pendant le reflet */ uRel: { value: null }, uRelS: { value: 1 }, uMir: { value: 0 }, uBruit: { value: bruit() } };
     this.mat = pass(/* glsl */`
       out vec4 o; ${SKY_MAP} ${ATMO} ${HASH}
-      precision highp sampler3D; uniform sampler3D uN; uniform vec2 uWind; uniform float uCover, uDense, uCirrus, uBase, uNight; uniform vec3 uAmb;
+      precision highp sampler3D; uniform sampler3D uN; uniform vec2 uWind; uniform float uCover, uDense, uCirrus, uBase, uNight, uLourd; uniform vec3 uAmb;
       float dens(vec3 p, float k){
         float h = (p.y - uBase) / 1500.0; if (h < 0.0 || h > 1.0) return 0.0;
         vec2 w = p.xz + uWind; float big = texture(uN, vec3(w / 17000.0, 0.31)).r * 0.65 + texture(uN, vec3(w / 6200.0, 0.72)).r * 0.35;
@@ -65,11 +65,11 @@ export class Sky {
           float g1 = 0.72, g2 = -0.18; float ph = mix(0.0796 * (1.0 - g1 * g1) / pow(1.0 + g1 * g1 - 2.0 * g1 * mu, 1.5), 0.0796 * (1.0 - g2 * g2) / pow(1.0 + g2 * g2 - 2.0 * g2 * mu, 1.5), 0.45) * 12.57;
           for (int i = 0; i < N; i++) {
             vec3 q = d * t; vec3 p = vec3(q.x, length(q + o3) - RE, q.z); float de = dens(p, 1.0);
-            if (de > 0.002) {
+            if (de > 0.002) { float ld = 1.0; if (uLourd > 0.0) { vec2 v = (p.xz + uWind); float m = texture(uN, vec3(v / vec2(5200.0, 3300.0), 0.43)).r * 0.6 + texture(uN, vec3(v / 1500.0, 0.17)).g * 0.4; ld = mix(1.0, 0.30 + 1.55 * smoothstep(0.36, 0.72, m), uLourd); }
               float od = 0.0; for (int j = 0; j < 4; j++) { float s = 55.0 * pow(2.1, float(j)); od += dens(p + uSun * s, 0.0) * s * 1.1; }
               float ext = de * 0.011; float h = clamp((p.y - uBase) / 1500.0, 0.0, 1.0);
               float be = max(exp(-od * 0.011), 0.42 * exp(-od * 0.0026)); float pw = 1.0 - 0.72 * exp(-de * 9.0);
-              vec3 S = sc * be * pw * ph * 1.35 + amb * (0.55 + 0.75 * h) + uNight * vec3(0.10, 0.075, 0.045) * (1.0 - h) * 0.02;
+              vec3 S = sc * be * pw * ph * 1.35 + amb * (0.55 + 0.75 * h) * ld + uNight * vec3(0.10, 0.075, 0.045) * (1.0 - h) * 0.02;
               float a = 1.0 - exp(-ext * ds); L += T2 * a * S; tw += T2 * a * t; T2 *= 1.0 - a; if (T2 < 0.01) break;
             }
             t += ds;
@@ -77,7 +77,7 @@ export class Sky {
           float ca = 1.0 - T2; if (ca > 0.001) { float dist = tw / ca; float fade = exp(-dist * (1.6e-5 + uMie * 1.4)); col = mix(col, col * T2 + L, fade); tr *= mix(1.0, T2, fade); }
         }
         o = vec4(col, tr);
-      }`, { uSun: { value: this.sun }, uMie: { value: 4e-6 }, uSunI: { value: 22 }, uN: { value: this.noise3 }, uWind: { value: new THREE.Vector2() }, uCover: { value: 0 }, uDense: { value: 0 }, uCirrus: { value: 0 }, uBase: { value: 1300 }, uNight: { value: 0 }, uAmb: { value: new THREE.Color() } });
+      }`, { uSun: { value: this.sun }, uMie: { value: 4e-6 }, uSunI: { value: 22 }, uN: { value: this.noise3 }, uWind: { value: new THREE.Vector2() }, uCover: { value: 0 }, uDense: { value: 0 }, uCirrus: { value: 0 }, uBase: { value: 1300 }, uNight: { value: 0 }, uAmb: { value: new THREE.Color() }, uLourd: { value: 0 } });
     const dg = new THREE.SphereGeometry(1, 48, 32);
     const dm = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, side: THREE.BackSide, depthWrite: false, uniforms: { ...this.read, uSun: { value: this.sun }, uSunCol: { value: this.sunColor }, uNight: { value: 0 }, uTime: { value: 0 }, uEnv: { value: 0 }, uFlash: { value: 0 } },
@@ -110,7 +110,7 @@ export class Sky {
     return [5.8e-6, 13.5e-6, 33.1e-6].map((b, i) => Math.exp(-(b * 8000 + mie * 1.1 * 1200 + [0.65e-6, 1.88e-6, 0.085e-6][i] * 15000) * m));
   }
   private prepare() {
-    const u = this.mat.uniforms, s = this.setup; u.uMie.value = lerp(2.2e-6, 2.4e-5, s.haze); u.uCover.value = s.cover; u.uDense.value = s.dense; u.uCirrus.value = s.cirrus; u.uBase.value = s.base; u.uNight.value = this.night;
+    const u = this.mat.uniforms, s = this.setup; u.uMie.value = lerp(2.2e-6, 2.4e-5, s.haze); u.uCover.value = s.cover; u.uDense.value = s.dense; u.uCirrus.value = s.cirrus; u.uBase.value = s.base; u.uLourd.value = s.lourd ?? 0; u.uNight.value = this.night;
     this.read.uHaze.value = lerp(1.3e-5, 2.4e-4, s.haze ** 1.6);
     const y = this.sun.y, T = this.transmittance(y), day = smooth(-0.055, 0.02, y), shade = 1 - smooth(0.45, 0.95, s.cover) * (0.55 + 0.4 * s.dense);
     this.sunColor.setRGB(T[0], T[1], T[2]).multiplyScalar(day * shade);
